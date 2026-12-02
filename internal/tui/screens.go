@@ -209,7 +209,11 @@ func (v *viewer) sessionItem(row query.SessionRow, cols sessionCols) item {
 			}
 			ttl := title
 			if row.Leaves > 1 {
-				ttl += dim(fmt.Sprintf(" +%d branches", row.Leaves))
+				badge := accent(fmt.Sprintf(" · %db", row.Leaves))
+				room := w - ansi.StringWidth(line) - ansi.StringWidth(badge)
+				if room >= 6 {
+					return line + ansi.Truncate(ttl, room, "…") + badge
+				}
 			}
 			return line + ttl
 		},
@@ -228,7 +232,7 @@ func (v *viewer) sessionItem(row query.SessionRow, cols sessionCols) item {
 			return v.capture(w, func(t render.Term) { t.Session(data.(*query.SessionDetail), false) })
 		},
 		open: func(any) *screen {
-			s, err := v.turnsScreen(ref)
+			s, err := v.initialSessionScreen(ref, "")
 			if err != nil {
 				v.status = err.Error()
 				return nil
@@ -238,14 +242,17 @@ func (v *viewer) sessionItem(row query.SessionRow, cols sessionCols) item {
 	}
 }
 
-// turnsScreen lists a session's active-branch turns; the preview is the turn in full.
-func (v *viewer) turnsScreen(ref string) (*screen, error) {
-	return v.turnsScreenBranch(ref, "")
-}
-
 // turnsScreenBranch lists turns of a session (or of a specific Pi branch when
 // branchRef is non-empty).
 func (v *viewer) turnsScreenBranch(ref, branchRef string) (*screen, error) {
+	return v.turnsScreenBranchAt(ref, branchRef, nil, 0)
+}
+
+// turnsScreenBranchAt lists the complete turns along one branch (root through
+// branchRef). When det is non-nil (or loaded for a multi-branch Pi session),
+// chronological order marks each ancestor segment boundary with a clean header.
+// focusSeq > 0 starts the cursor on that turn; 0 starts on the latest turn.
+func (v *viewer) turnsScreenBranchAt(ref, branchRef string, det *query.SessionDetail, focusSeq int) (*screen, error) {
 	var l *query.TurnList
 	var err error
 	if branchRef == "" {
@@ -256,12 +263,17 @@ func (v *viewer) turnsScreenBranch(ref, branchRef string) (*screen, error) {
 	if err != nil {
 		return nil, err
 	}
+	if l.BranchID != "" && det == nil {
+		// Segment headers are cosmetic; if detail fails to load, the list stays flat.
+		det, _ = v.src.Session(v.ctx, ref)
+	}
 	title := l.Session.Title
 	if title == "" {
 		title = query.ShortID(l.Session.ID)
 	}
+	btag := ""
 	if l.BranchID != "" {
-		btag := query.ShortID(l.BranchID)
+		btag = query.ShortID(l.BranchID)
 		if l.BranchLabel != "" {
 			btag = l.BranchLabel
 		}
@@ -269,43 +281,48 @@ func (v *viewer) turnsScreenBranch(ref, branchRef string) (*screen, error) {
 	}
 	s := newScreen(title, turnsRole)
 	s.sessionRef = ref
+	s.branchID = l.BranchID
+	s.branchTag = btag
 	s.hasBranches = l.Session.Leaves > 1
-	s.rebuild = func(v *viewer) ([]item, error) { return v.turnItemsBranch(ref, branchRef, l), nil }
-	s.list.set(v.turnItemsBranch(ref, branchRef, l))
+	s.branchDetail = det
+	s.rebuild = func(v *viewer) ([]item, error) { return v.turnItemsBranch(ref, branchRef, l, det), nil }
+	s.list.set(v.turnItemsBranch(ref, branchRef, l, det))
 	if l.BranchID != "" {
 		var branchCost float64
 		for _, tr := range l.Turns {
 			branchCost += tr.Total()
 		}
-		s.hint = fmt.Sprintf("%d typed on branch · %s native", l.Human(), render.USD(branchCost))
+		if branchCost > 0 {
+			s.hint = fmt.Sprintf("%d typed on branch · %s native", l.Human(), render.USD(branchCost))
+		} else {
+			s.hint = fmt.Sprintf("%d typed on branch", l.Human())
+		}
 	} else {
 		s.hint = fmt.Sprintf("%d typed · %s", l.Human(), render.USD(l.Session.Cost.USD))
 	}
-	// Start on the latest turn: that is usually the one being looked for.
-	if n := len(s.list.shown); n > 0 && !v.sortCost {
-		s.list.cursor = n - 1
+	if l.Session.Leaves > 1 {
+		s.hint += fmt.Sprintf(" · %d branches (b)", l.Session.Leaves)
+	}
+	selected := false
+	if focusSeq > 0 {
+		for i, it := range s.list.all {
+			if it.turnSeq == focusSeq {
+				s.list.selectIndex(i)
+				selected = true
+				break
+			}
+		}
+	}
+	// Default to the latest turn: that is usually the one being looked for.
+	if !selected && len(s.list.shown) > 0 && !v.sortCost {
+		s.list.bottom()
 	}
 	return s, nil
 }
 
-func (v *viewer) turnItems(ref string, l *query.TurnList) []item {
-	return v.turnItemsBranch(ref, "", l)
-}
-
-func (v *viewer) turnItemsBranch(ref, branchRef string, l *query.TurnList) []item {
-	turns := make([]query.TurnRow, 0, len(l.Turns))
-	for _, t := range l.Turns {
-		if v.allTurns || t.Kind == "human" {
-			turns = append(turns, t)
-		}
-	}
-	if v.sortCost {
-		sort.SliceStable(turns, func(i, j int) bool { return turns[i].Total() > turns[j].Total() })
-	}
-	var items []item
-	for _, tr := range turns {
-		tr := tr
-		items = append(items, item{
+func (v *viewer) turnItemsBranch(ref, branchRef string, l *query.TurnList, det *query.SessionDetail) []item {
+	makeItem := func(tr query.TurnRow) item {
+		return item{
 			row: func(w int) string {
 				cost := ""
 				if c := tr.Total(); c > 0 {
@@ -320,9 +337,10 @@ func (v *viewer) turnItemsBranch(ref, branchRef string, l *query.TurnList) []ite
 				}
 				return fmt.Sprintf("%4d ", tr.Seq) + dim(tr.At.In(v.loc).Format("01-02 15:04")) + " " + money(fmt.Sprintf("%7s", cost)) + " " + head
 			},
-			search: strings.ToLower(tr.Prompt),
-			id:     fmt.Sprint(tr.Seq),
-			dim:    tr.Kind != "human",
+			search:  strings.ToLower(tr.Prompt),
+			id:      fmt.Sprint(tr.Seq),
+			turnSeq: tr.Seq,
+			dim:     tr.Kind != "human",
 			load: func() (any, error) {
 				var ds []*query.TurnDetail
 				var err error
@@ -362,7 +380,69 @@ func (v *viewer) turnItemsBranch(ref, branchRef string, l *query.TurnList) []ite
 				}
 				return conv.PromptDisplay(rest)
 			},
-		})
+		}
+	}
+
+	// When viewing one complete branch in chronological order, mark each
+	// segment along its lineage with a subtle section header (matching
+	// projectHeader in sessionsScreen). Cost-sorted mode stays flat.
+	if !v.sortCost && l.BranchID != "" && det != nil {
+		chain := branchLineage(det.Branches, l.BranchID)
+		if len(chain) > 1 {
+			segEnd := make([]int, len(chain))
+			sum := 0
+			for i, b := range chain {
+				sum += b.Prompts
+				segEnd[i] = sum
+			}
+			buckets := make([][]query.TurnRow, len(chain))
+			h := 0
+			for _, tr := range l.Turns {
+				if tr.Kind == "human" {
+					h++
+				}
+				if !v.allTurns && tr.Kind != "human" {
+					continue
+				}
+				si := len(chain) - 1
+				if h == 0 {
+					si = 0
+				} else {
+					for i, end := range segEnd {
+						if h <= end {
+							si = i
+							break
+						}
+					}
+				}
+				buckets[si] = append(buckets[si], tr)
+			}
+			var items []item
+			for i, b := range chain {
+				if len(buckets[i]) == 0 {
+					continue
+				}
+				items = append(items, branchTurnHeader(b, len(buckets[i])))
+				for _, tr := range buckets[i] {
+					items = append(items, makeItem(tr))
+				}
+			}
+			return items
+		}
+	}
+
+	turns := make([]query.TurnRow, 0, len(l.Turns))
+	for _, t := range l.Turns {
+		if v.allTurns || t.Kind == "human" {
+			turns = append(turns, t)
+		}
+	}
+	if v.sortCost {
+		sort.SliceStable(turns, func(i, j int) bool { return turns[i].Total() > turns[j].Total() })
+	}
+	items := make([]item, 0, len(turns))
+	for _, tr := range turns {
+		items = append(items, makeItem(tr))
 	}
 	return items
 }

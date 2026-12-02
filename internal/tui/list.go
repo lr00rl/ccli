@@ -26,14 +26,26 @@ type item struct {
 	// children returns the screen "o" opens: the agents a turn or an agent
 	// started. Nil when there are none.
 	children func(data any) *screen
-	// copy returns the text "y" puts on the clipboard (the prompt).
-	copy func(data any) string
+	// copy returns the text "y" puts on the clipboard (the prompt, or an entry id).
+	copy      func(data any) string
+	copyLabel string // optional label for copy status message (default "prompt")
 	// transcript marks a preview that shows a transcript, which t, T and c
 	// change; a session's summary or a run's agents do not follow them.
 	transcript bool
 	// branches marks a session row that has multiple Pi branches (so the
-	// footer offers B).
+	// footer offers b/B).
 	branches bool
+	// active marks the current active leaf on a branchesRole screen.
+	active bool
+	// isLeaf marks a leaf segment on a branchesRole screen (for [ / ] jumping).
+	isLeaf bool
+	// isTurn marks an inline expanded turn row inside branchesRole.
+	isTurn bool
+	// turnSeq is the turn number for turn rows (on turnsRole and expanded
+	// turns inside branchesRole).
+	turnSeq int
+	// parentID links an inline expanded turn row back to its segment EndID.
+	parentID string
 }
 
 // list is a filtered, scrollable selection over items.

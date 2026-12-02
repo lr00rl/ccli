@@ -48,14 +48,23 @@ const (
 
 // screen is one level of the browser.
 type screen struct {
-	title       string
-	role        role
-	hint        string
-	sessionRef  string // non-empty on turnsRole and branchesRole screens
-	hasBranches bool   // true on turnsRole when the session has >1 Pi branch
-	list        list
-	data        map[int]any
-	errs        map[int]error
+	title            string
+	role             role
+	hint             string
+	sessionRef       string // non-empty on turnsRole and branchesRole screens
+	branchID         string // resolved Pi branch EndID on turnsRole, when viewing one branch
+	branchTag        string // label or short id for header breadcrumb when viewing one branch
+	hasBranches      bool   // true on turnsRole when the session has >1 Pi branch
+	branchDetail     *query.SessionDetail
+	branchMode       branchViewMode
+	branchExpanded   map[string]bool            // EndID -> expanded inline in branchesRole
+	branchTurns      map[string][]query.TurnRow // EndID -> turns strictly in that segment
+	branchLeafRef    map[string]string          // EndID -> descendant leaf EndID for cached BranchTurns
+	branchAncPrompts map[string]int             // EndID -> cumulative prompts of strict ancestors
+	branchHasKids    map[string]bool            // EndID -> whether segment has child branches
+	list             list
+	data             map[int]any
+	errs             map[int]error
 	// inflight is the item a preview load is running for, -1 for none. One
 	// load runs at a time: the store has one connection, so loads for rows
 	// the cursor has already left would queue ahead of everything else.
@@ -123,13 +132,15 @@ type Options struct {
 }
 
 // Run starts the browser at the sessions list, or at a session's turns when
-// ref names one. scope's Accounts, Dirs and Tools narrow the sessions list.
+// ref names one. For a multi-branch Pi session opened without --branch, it
+// starts directly on the interactive branch tree so the user can see and
+// pick a branch immediately (pressing Enter opens that branch's turns).
 func Run(ctx context.Context, src Source, ref string, scope query.Filter, opt Options) error {
 	v := &viewer{ctx: ctx, src: src, loc: time.Local, rendered: map[string]string{}, scope: scope, opt: render.LogOptions{Tools: opt.Tools}}
 	var first *screen
 	var err error
 	if ref != "" {
-		first, err = v.turnsScreenBranch(ref, opt.Branch)
+		first, err = v.initialSessionScreen(ref, opt.Branch)
 	} else {
 		first, err = v.sessionsScreen()
 	}
@@ -148,15 +159,36 @@ func (v *viewer) cur() *screen { return v.stack[len(v.stack)-1] }
 
 func (v *viewer) wide() bool { return v.w >= 100 }
 
-// listWidth is the left pane's width in a wide layout.
-func (v *viewer) listWidth() int { return min(max(v.w*2/5, 44), 80) }
+// listWidth is the left pane's width in a wide layout for screen s. Branch
+// trees with inline turns use a balanced 45/55 split so both tree rows and
+// turn previews stay comfortable.
+func (v *viewer) listWidth(s *screen) int {
+	if s != nil && s.role == branchesRole {
+		return min(max(v.w*9/20, 48), 76)
+	}
+	return min(max(v.w*2/5, 44), 80)
+}
+
+// onTurn reports whether s's currently selected row previews a single turn
+// (either on turnsRole or on an inline expanded turn row inside branchesRole).
+func (v *viewer) onTurn(s *screen) bool {
+	if s.role == turnsRole {
+		return true
+	}
+	if s.role == branchesRole {
+		if idx := s.list.selected(); idx >= 0 {
+			return s.list.all[idx].isTurn
+		}
+	}
+	return false
+}
 
 func (v *viewer) bodyHeight() int { return max(1, v.h-2) }
 
 // previewWidth is the width the preview is rendered for.
 func (v *viewer) previewWidth(s *screen) int {
 	if v.wide() && !s.full {
-		return v.w - v.listWidth() - 3
+		return v.w - v.listWidth(s) - 3
 	}
 	return max(1, v.w-2)
 }
@@ -188,6 +220,9 @@ func (v *viewer) sync() tea.Cmd {
 	it := s.list.all[idx]
 	if it.load == nil {
 		return nil
+	}
+	if v.tools && !v.onTurn(s) {
+		v.tools = false
 	}
 	w := v.previewWidth(s)
 	itemKey := itemKey(s, idx)
@@ -373,6 +408,11 @@ func (v *viewer) key(msg tea.KeyPressMsg) tea.Cmd {
 			return cmd
 		}
 	}
+	if s.role == branchesRole && !previewKeys {
+		if cmd, ok := v.branchKey(s, k); ok {
+			return cmd
+		}
+	}
 	switch k {
 	case "ctrl+c", "q":
 		return tea.Quit
@@ -385,7 +425,7 @@ func (v *viewer) key(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case "esc", "backspace", "left", "h":
 		switch {
-		case v.tools && s.role == turnsRole:
+		case v.tools && v.onTurn(s):
 			v.tools = false
 			return v.sync()
 		case s.full:
@@ -440,8 +480,27 @@ func (v *viewer) key(msg tea.KeyPressMsg) tea.Cmd {
 			v.resize()
 			return v.sync()
 		}
-	case "B":
-		return v.openBranchesScreen(s)
+	case "B", "b":
+		if k == "b" && previewKeys {
+			s.vp.ScrollUp(page)
+			break
+		}
+		if s.role == branchesRole {
+			return v.openSoloBranch(s)
+		}
+		if s.role == turnsRole && s.hasBranches {
+			return v.openBranchesScreen(s)
+		}
+		if s.role == sessionsRole {
+			if idx := s.list.selected(); idx >= 0 && s.list.all[idx].branches {
+				return v.openBranchesScreen(s)
+			}
+		}
+		if k == "b" {
+			s.list.move(-page)
+		} else {
+			v.status = "no branches in this session"
+		}
 	case "o":
 		idx := s.list.selected()
 		if idx < 0 {
@@ -479,18 +538,18 @@ func (v *viewer) key(msg tea.KeyPressMsg) tea.Cmd {
 			v.status = "nothing to copy"
 			return nil
 		}
-		return copyText(text)
+		return copyText(text, s.list.all[idx].copyLabel)
 	case "t":
 		v.opt.Tools = !v.opt.Tools
 		return v.sync()
 	case "[":
-		if s.role != turnsRole || !v.tools {
+		if !v.onTurn(s) || !v.tools {
 			return nil
 		}
 		v.stepTool(s, -1)
 		return v.sync()
 	case "]":
-		if s.role != turnsRole {
+		if !v.onTurn(s) {
 			return nil
 		}
 		if !v.tools {
@@ -542,7 +601,7 @@ func (v *viewer) key(msg tea.KeyPressMsg) tea.Cmd {
 		} else {
 			s.list.move(page)
 		}
-	case "pgup", "ctrl+u", "b":
+	case "pgup", "ctrl+u":
 		if previewKeys {
 			s.vp.ScrollUp(page)
 		} else {
@@ -605,7 +664,7 @@ func (v *viewer) replace(s *screen, items []item) {
 
 func (v *viewer) wheel(m tea.Mouse) tea.Cmd {
 	s := v.cur()
-	inPreview := s.full || (v.wide() && m.X > v.listWidth())
+	inPreview := s.full || (v.wide() && m.X > v.listWidth(s))
 	d := 3
 	if m.Button == tea.MouseWheelUp {
 		d = -3
@@ -634,21 +693,31 @@ func (v *viewer) click(m tea.Mouse) tea.Cmd {
 	if v.filter || v.edit != nil || m.Button != tea.MouseLeft || s.full || m.Y < 1 || m.Y > v.bodyHeight() {
 		return nil
 	}
-	if v.wide() && m.X > v.listWidth() {
+	if v.wide() && m.X > v.listWidth(s) {
 		s.focus = true
 		return nil
 	}
 	row := s.list.offset + m.Y - 1
 	if row < len(s.list.shown) && !s.list.isHeader(row) {
+		same := s.list.cursor == row && !s.focus
 		s.list.cursor = row
 		s.focus = false
+		if same && s.role == branchesRole {
+			idx := s.list.shown[row]
+			if !s.list.all[idx].isTurn {
+				return v.toggleBranchExpand(s, s.list.all[idx].id, nil)
+			}
+		}
 	}
 	return v.sync()
 }
 
 // copyText puts text on the clipboard: through pbcopy, wl-copy or xclip
 // when one is installed, else with the terminal's OSC 52 sequence.
-func copyText(text string) tea.Cmd {
+func copyText(text, what string) tea.Cmd {
+	if what == "" {
+		what = "prompt"
+	}
 	for _, c := range [][]string{{"pbcopy"}, {"wl-copy"}, {"xclip", "-selection", "clipboard"}} {
 		if _, err := exec.LookPath(c[0]); err == nil {
 			return func() tea.Msg {
@@ -657,11 +726,14 @@ func copyText(text string) tea.Cmd {
 				if err := cmd.Run(); err != nil {
 					return statusMsg("copy failed: " + err.Error())
 				}
-				return statusMsg(fmt.Sprintf("copied the prompt (%d characters)", len([]rune(text))))
+				if what == "prompt" {
+					return statusMsg(fmt.Sprintf("copied the prompt (%d characters)", len([]rune(text))))
+				}
+				return statusMsg(fmt.Sprintf("copied %s %s", what, text))
 			}
 		}
 	}
-	return tea.Batch(tea.SetClipboard(text), func() tea.Msg { return statusMsg("copied the prompt") })
+	return tea.Batch(tea.SetClipboard(text), func() tea.Msg { return statusMsg("copied " + what) })
 }
 
 func (v *viewer) View() tea.View {
@@ -683,7 +755,7 @@ func (v *viewer) View() tea.View {
 			lines = append(lines, fitLine(" "+ln, v.w))
 		}
 	case v.wide() && s.list.previews():
-		lw := v.listWidth()
+		lw := v.listWidth(s)
 		left := s.list.view(lw, body, !s.focus)
 		right := strings.Split(s.vp.View(), "\n")
 		sep := dim("│")
@@ -710,10 +782,13 @@ func (v *viewer) View() tea.View {
 
 func (v *viewer) header() string {
 	var crumbs []string
-	for _, s := range v.stack {
+	for i, s := range v.stack {
 		t := s.title
 		if s.role == runRole {
 			t = "workflow run " + t
+		}
+		if s.role == turnsRole && s.branchID != "" && i > 0 && v.stack[i-1].role == branchesRole && v.stack[i-1].sessionRef == s.sessionRef {
+			t = "branch " + s.branchTag
 		}
 		crumbs = append(crumbs, t)
 	}
@@ -728,6 +803,13 @@ func (v *viewer) header() string {
 		if v.allTurns {
 			right += " · all turns"
 		}
+	case branchesRole:
+		if s.branchMode != branchViewGraph {
+			right += " · " + s.branchMode.label()
+		}
+		if v.allTurns {
+			right += " · all turns"
+		}
 	case sessionsRole:
 		if n := len(s.list.marked); n > 0 {
 			right += fmt.Sprintf(" · %d marked", n)
@@ -738,6 +820,16 @@ func (v *viewer) header() string {
 	}
 	right = dim(right)
 	room := v.w - ansi.StringWidth(right) - 1
+	// Keep the rightmost crumb visible when a long session title would otherwise
+	// push it past the header width (e.g. `session › branch 804b3f2f`).
+	if ansi.StringWidth(left) > max(10, room) && len(crumbs) >= 2 {
+		tail := dim(" › ") + crumbs[len(crumbs)-1]
+		headRoom := max(10, room) - ansi.StringWidth(tail)
+		if headRoom >= 10 {
+			head := accent("ccli") + dim(" › ") + strings.Join(crumbs[:len(crumbs)-1], dim(" › "))
+			left = ansi.Truncate(head, headRoom, "…") + tail
+		}
+	}
 	return fitLine(ansi.Truncate(left, max(10, room), "…"), max(10, room)) + " " + right
 }
 
@@ -764,9 +856,9 @@ func (v *viewer) footer() string {
 	switch {
 	case s.focus || s.full:
 		switch {
-		case s.role == turnsRole && v.tools:
+		case v.onTurn(s) && v.tools:
 			keys = []string{"↑↓ scroll", "[ ] tool", "esc transcript"}
-		case s.role == turnsRole:
+		case v.onTurn(s):
 			keys = []string{"↑↓ scroll", "space page", "esc back", "t expand", "] tools", "T thinking", "c context"}
 		case it.transcript:
 			keys = []string{"↑↓ scroll", "space page", "esc back", "t tools", "T thinking", "c context"}
@@ -777,32 +869,47 @@ func (v *viewer) footer() string {
 			keys = append(keys, "o agents")
 		}
 		if it.copy != nil {
-			keys = append(keys, "y copy prompt")
+			if it.copyLabel != "" {
+				keys = append(keys, "y copy "+it.copyLabel)
+			} else {
+				keys = append(keys, "y copy prompt")
+			}
 		}
 	default:
-		keys = []string{"↑↓ move", "enter open", "/ filter"}
+		keys = []string{"↑↓ move", "enter open"}
 		switch s.role {
 		case sessionsRole:
+			if it.branches {
+				keys = append(keys, accent("b/B branches"))
+			}
+			keys = append(keys, "/ filter")
 			if v.showHidden {
 				keys = append(keys, "m mark", "u bring back", "# tag", "H all sessions")
 			} else {
 				keys = append(keys, "m mark", "x hide", "# tag", "H hidden")
 			}
-			if it.branches {
-				keys = append(keys, "B branches")
-			}
 		case turnsRole:
+			if s.hasBranches {
+				keys = append(keys, accent("b branch tree"))
+			}
+			keys = append(keys, "/ filter")
 			if v.tools {
 				keys = append(keys, "[ ] tool", "esc transcript", "o agents", "y copy prompt")
 			} else {
 				keys = append(keys, "s sort", "a all turns", "t expand", "] tools", "o agents", "y copy prompt")
 			}
-			if s.hasBranches {
-				keys = append(keys, "B branches")
-			}
 		case branchesRole:
-			keys = append(keys, "y copy id")
+			if it.isTurn {
+				if v.tools {
+					keys = []string{"↑↓ move", "[ ] tool", "esc transcript", "← branch", accent("b solo branch"), "o agents", "y copy prompt"}
+				} else {
+					keys = []string{"↑↓ move", "enter preview", "← branch", accent("b solo branch"), "t expand", "] tools", "o agents", "y copy prompt", "/ filter"}
+				}
+			} else {
+				keys = []string{"↑↓ move", "enter expand", accent("b solo branch"), "e/E all", "v view", "p fork", "y copy id", "/ filter"}
+			}
 		default:
+			keys = append(keys, "/ filter")
 			if it.children != nil {
 				keys = append(keys, "o agents")
 			}
@@ -812,7 +919,15 @@ func (v *viewer) footer() string {
 		}
 	}
 	keys = append(keys, "? help", "q quit")
-	return fitLine(dim(" "+strings.Join(keys, " · ")), v.w)
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		if strings.Contains(k, "\x1b[") {
+			parts[i] = k
+		} else {
+			parts[i] = dim(k)
+		}
+	}
+	return fitLine(" "+strings.Join(parts, dim(" · ")), v.w)
 }
 
 func (v *viewer) helpLines(n int) []string {
@@ -830,7 +945,17 @@ func (v *viewer) helpLines(n int) []string {
 		"  x              hide the marked sessions, or the selected one: lists leave them out",
 		"  H              list only hidden sessions, where u brings them back",
 		"  #              tag the session: a label shown next to its title; an empty tag removes it",
-		"  B              list the branch tree of a multi-branch Pi session",
+		"  b / B          list the branch tree of a multi-branch Pi session",
+		"",
+		bold("  Branches (Pi)"),
+		"  enter / space  expand or collapse a segment's turns right inside the tree",
+		"  → l / ← h      expand a segment, or collapse / jump back to its segment from a turn",
+		"  b / B          solo this complete branch (root to here, with full-branch / filter & s sort); b again returns to the tree",
+		"  e / E          expand all or collapse all segments in the tree",
+		"  o              on a turn: its agents; on a segment: solo this branch",
+		"  v / F / L      cycle graph -> forks -> leaves, or toggle forks / leaves directly",
+		"  p / 0 / [ ]    jump to parent fork, active leaf, or step between leaves",
+		"  y              copy the entry id (on a segment) or the prompt (on an expanded turn)",
 		"",
 		bold("  Turns"),
 		"  /              filter the list by what the prompt says",
