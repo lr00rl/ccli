@@ -139,6 +139,7 @@ type SessionRow struct {
 	Cost         Cost         `json:"cost"`
 	Subagents    int          `json:"subagents"`
 	Runs         int          `json:"workflow_runs"`
+	Leaves       int          `json:"leaves,omitempty"` // >1 when a Pi session has multiple branches
 	Team         string       `json:"team,omitempty"`
 	AgentName    string       `json:"agent_name,omitempty"`
 	Live         bool         `json:"live"`
@@ -180,21 +181,25 @@ type DB struct {
 	accts []account.Account
 	live  map[skey]account.Live // live process per account and session id
 
-	cacheMu  sync.Mutex
-	cache    map[string]*SessionDetail // by ref; nil unless CacheSessions was called
-	cacheGen uint64                    // bumped when cached details go stale
-	useOnce  sync.Once
-	use      *cursorusage.Ledger
-	linkMu   sync.Mutex
-	links    *cursorLinks // nil until loaded; a failed load is tried again
-	piMu     sync.Mutex
-	pi       *piCursor // pi sessions' Cursor conversations; nil until loaded
+	cacheMu     sync.Mutex
+	cache       map[string]*SessionDetail // by ref; nil unless CacheSessions was called
+	branchCache map[string]*branchParsed  // by path+"\x00"+targetID; nil unless CacheSessions was called
+	cacheGen    uint64                    // bumped when cached details go stale
+	useOnce     sync.Once
+	use         *cursorusage.Ledger
+	linkMu      sync.Mutex
+	links       *cursorLinks // nil until loaded; a failed load is tried again
+	piMu        sync.Mutex
+	pi          *piCursor // pi sessions' Cursor conversations; nil until loaded
 }
 
 // CacheSessions makes Session keep what it loads for the life of the DB, so
 // a browser that reads one session many times builds its graph once. Call it
 // before the DB is shared; details are read-only once built.
-func (d *DB) CacheSessions() { d.cache = map[string]*SessionDetail{} }
+func (d *DB) CacheSessions() {
+	d.cache = map[string]*SessionDetail{}
+	d.branchCache = map[string]*branchParsed{}
+}
 
 // New builds a DB over the store.
 func New(st *store.Store, accts []account.Account) *DB {

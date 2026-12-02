@@ -31,6 +31,9 @@ type item struct {
 	// transcript marks a preview that shows a transcript, which t, T and c
 	// change; a session's summary or a run's agents do not follow them.
 	transcript bool
+	// branches marks a session row that has multiple Pi branches (so the
+	// footer offers B).
+	branches bool
 }
 
 // list is a filtered, scrollable selection over items.

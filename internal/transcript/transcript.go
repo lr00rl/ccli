@@ -138,6 +138,29 @@ type Spawn struct {
 	Turn      int
 }
 
+// Branch is one collapsed linear segment of a tree-structured session (Pi):
+// a run of entries starting at the root or a fork point's child and ending at
+// the next fork point or leaf. Storing segments rather than every raw entry
+// keeps the index small while preserving the full branch topology.
+type Branch struct {
+	EndID       string
+	StartID     string
+	ParentEndID string
+	IsLeaf      bool
+	IsActive    bool
+	Label       string
+	Prompts     int
+	Replies     int
+	ToolCalls   int
+	Compactions int
+	FirstTS     int64
+	LastTS      int64
+	FirstPrompt string
+	LastPrompt  string
+	Usage       Usage
+	Cost        float64
+}
+
 // Result is what one parse found.
 type Result struct {
 	Consumed  int64 // bytes of complete lines read
@@ -158,6 +181,10 @@ type Result struct {
 	// Targets maps a spawning tool call to what it started: the agent id of
 	// an Agent call or the run id of a Workflow call, from its tool result.
 	Targets map[string]string
+	// Branches holds the collapsed branch topology for tree-structured
+	// sessions (Pi). Leaves counts leaf nodes; >1 means the session branched.
+	Branches []Branch
+	Leaves   int
 
 	ActiveMS int64
 	Activity map[int64]int64 // UTC hour (unix ms) -> active ms

@@ -26,6 +26,8 @@ type Source interface {
 	Session(ctx context.Context, ref string) (*query.SessionDetail, error)
 	Turns(ctx context.Context, ref string) (*query.TurnList, error)
 	TurnRange(ctx context.Context, ref string, from, to int, all bool) ([]*query.TurnDetail, error)
+	BranchTurns(ctx context.Context, ref, branchRef string) (*query.TurnList, error)
+	BranchTurnRange(ctx context.Context, ref, branchRef string, from, to int, all bool) ([]*query.TurnDetail, error)
 	Agent(ctx context.Context, ref, agentID string) (*query.AgentLog, error)
 	RunAgents(ctx context.Context, ref, runID string) (*query.RunInfo, []query.AgentNode, map[string]string, error)
 	Hide(ctx context.Context, refs []string, now time.Time) ([]query.HideResult, error)
@@ -39,18 +41,21 @@ type role int
 const (
 	sessionsRole role = iota
 	turnsRole
+	branchesRole
 	agentsRole
 	runRole // a workflow run's agents
 )
 
 // screen is one level of the browser.
 type screen struct {
-	title string
-	role  role
-	hint  string
-	list  list
-	data  map[int]any
-	errs  map[int]error
+	title       string
+	role        role
+	hint        string
+	sessionRef  string // non-empty on turnsRole and branchesRole screens
+	hasBranches bool   // true on turnsRole when the session has >1 Pi branch
+	list        list
+	data        map[int]any
+	errs        map[int]error
 	// inflight is the item a preview load is running for, -1 for none. One
 	// load runs at a time: the store has one connection, so loads for rows
 	// the cursor has already left would queue ahead of everything else.
@@ -113,7 +118,8 @@ type statusMsg string
 
 // Options is how the browser opens.
 type Options struct {
-	Tools bool // a turn opens on its tool calls
+	Tools  bool   // a turn opens on its tool calls
+	Branch string // Pi session branch to open (empty = active branch)
 }
 
 // Run starts the browser at the sessions list, or at a session's turns when
@@ -123,7 +129,7 @@ func Run(ctx context.Context, src Source, ref string, scope query.Filter, opt Op
 	var first *screen
 	var err error
 	if ref != "" {
-		first, err = v.turnsScreen(ref)
+		first, err = v.turnsScreenBranch(ref, opt.Branch)
 	} else {
 		first, err = v.sessionsScreen()
 	}
@@ -434,6 +440,8 @@ func (v *viewer) key(msg tea.KeyPressMsg) tea.Cmd {
 			v.resize()
 			return v.sync()
 		}
+	case "B":
+		return v.openBranchesScreen(s)
 	case "o":
 		idx := s.list.selected()
 		if idx < 0 {
@@ -780,12 +788,20 @@ func (v *viewer) footer() string {
 			} else {
 				keys = append(keys, "m mark", "x hide", "# tag", "H hidden")
 			}
+			if it.branches {
+				keys = append(keys, "B branches")
+			}
 		case turnsRole:
 			if v.tools {
 				keys = append(keys, "[ ] tool", "esc transcript", "o agents", "y copy prompt")
 			} else {
 				keys = append(keys, "s sort", "a all turns", "t expand", "] tools", "o agents", "y copy prompt")
 			}
+			if s.hasBranches {
+				keys = append(keys, "B branches")
+			}
+		case branchesRole:
+			keys = append(keys, "y copy id")
 		default:
 			if it.children != nil {
 				keys = append(keys, "o agents")
@@ -814,6 +830,7 @@ func (v *viewer) helpLines(n int) []string {
 		"  x              hide the marked sessions, or the selected one: lists leave them out",
 		"  H              list only hidden sessions, where u brings them back",
 		"  #              tag the session: a label shown next to its title; an empty tag removes it",
+		"  B              list the branch tree of a multi-branch Pi session",
 		"",
 		bold("  Turns"),
 		"  /              filter the list by what the prompt says",

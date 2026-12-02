@@ -56,10 +56,11 @@ func scanPi(a account.Account) ([]discovered, error) {
 			return nil
 		}
 		if parent := piParent(path, h.ParentSession); parent != "" {
+			sf := storeFile(a, path, parent, "subagent", h.ID, st)
 			found = append(found, discovered{
 				tool:      account.Pi,
 				cwd:       h.Cwd,
-				file:      storeFile(a, path, parent, "subagent", h.ID, st),
+				file:      sf,
 				agentType: piAgentType(path),
 			})
 			return nil
@@ -113,6 +114,12 @@ func piAgentType(path string) string {
 		}
 	}
 	return "subagent"
+}
+
+// piRunDirID extracts the lowercase run UUID from a pi-subagents run path
+// (<parent stem>/<run id>/run-N/session.jsonl).
+func piRunDirID(path string) string {
+	return strings.ToLower(filepath.Base(filepath.Dir(filepath.Dir(path))))
 }
 
 // piAgentMeta is what a pi subagent row says about itself.

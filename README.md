@@ -488,6 +488,14 @@ name from `subagent-artifacts/<run id>_<agent>_meta.json`, instead of a
 session of its own. A session forked with `parentSession` in another place
 stays a session.
 
+For a Pi session with multiple branches (`/tree`), ccli indexes the collapsed
+branch tree (fork points, leaves, Pi `label` bookmarks, prompt and compaction
+counts, and native cost). `sessions` marks multi-branch sessions with
+`+N branches`, `show` and `ccli tree <id>` print the collapsed tree with
+8-character entry IDs, `log`, `export`, and `view` accept
+`--branch <id|label|#N>` to inspect any branch path, and `B` in `ccli view`
+opens the branch selector screen.
+
 For a Cursor CLI or IDE session, `show` also lists the files its agents
 wrote, newest first, with the models that wrote them. Cursor records these
 in `~/.cursor/ai-tracking/ai-code-tracking.db` for the chat and its
@@ -504,11 +512,12 @@ when it is zero, and the list of files written is the fuller record.
 | `ccli accounts` | accounts with email, sessions, 30-day usage and what is running now |
 | `ccli sessions` | sessions with tokens and cost; filter by account, days, folder (`--dir`), agent (`--tool`), project, model, title; `--hidden` for hidden ones |
 | `ccli projects [folder]` | the folders sessions started in, at or below a folder (the current one by default), with sessions, tokens and cost |
-| `ccli show <id>` | one session: models, cost split, agent tree, workflow runs, tools, resume command |
-| `ccli log <id> [turn\|N-M\|last]` | the session turn by turn, or turns in full; `--detail reply` for the prompt and last reply; `--agent` and `--run` for agents |
-| `ccli export <id> [turn\|N-M\|last]` | a readable transcript for handoff (`--detail reply` for prompt and last reply, `--format jsonl`, `--agents`, `--out file`); not a file any tool can resume |
+| `ccli show <id>` | one session: models, cost split, agent tree, Pi branches, workflow runs, tools, resume command |
+| `ccli tree <id>` | collapsed branch tree of a Pi session (fork points, leaves, labels, and entry IDs) |
+| `ccli log <id> [turn\|N-M\|last]` | the session turn by turn, or turns in full; `--branch` reads one Pi branch; `--detail reply` for the prompt and last reply; `--agent` and `--run` for agents |
+| `ccli export <id> [turn\|N-M\|last]` | a readable transcript for handoff (`--branch` for one Pi branch, `--detail reply`, `--format jsonl`, `--agents`, `--out file`); not a file any tool can resume |
 | `ccli prompts` | your prompts across sessions; sort by cost, tools, duration, tokens or length |
-| `ccli view [id]` | interactive browser; `t` expands tools in the turn, `]` opens one call |
+| `ccli view [id]` | interactive browser; `B` opens a Pi session's branches, `t` expands tools in the turn, `]` opens one call |
 | `ccli stats` | dashboard: totals, daily chart, projects, models, accounts, hours, skills |
 | `ccli quota` | current limits: Claude and Codex windows, Cursor's billing cycle; `--offline` shows the last saved ones |
 | `ccli diff <a> <b>` | sessions only in one account, in both, ahead or diverged |

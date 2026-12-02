@@ -213,12 +213,18 @@ registry. Pi is not asked for quota. Cursor's quota is the signed-in
 account's billing cycle.
 
 Pi sessions are `<agent>/sessions/--<cwd>--/<time>_<id>.jsonl` (format
-version 3, the tree of `id` / `parentId`). The conversation shown is the path
-from the latest leaf to the root. Every assistant reply is counted, including
-replies on a branch that was left, and Pi's own USD `usage.cost` is kept
-(`responses.fixed_cost`) instead of being replaced by the list-price table.
-`resume` runs `pi --session <id>`, with `PI_CODING_AGENT_DIR` set when the
-agent dir is not `~/.pi/agent`. A changed file is read again from the start.
+version 3, the tree of `id` / `parentId`). The active conversation is the path
+from the latest entry back to the root, while every assistant reply still
+counts, including replies on a branch that was left. Pi's own USD `usage.cost`
+is kept (`responses.fixed_cost`) instead of being replaced by the list-price
+table. Linear chains between roots, fork points, and leaves are collapsed into
+segments and stored in the `branches` table (with resolved Pi `label` entries,
+prompt/compaction counts, timestamps, and native cost), so `show`, `tree`,
+`sessions`, and `view` can surface multi-branch Pi sessions without re-reading
+the JSONL. `log --branch <id|label|#N>`, `export --branch`, and `view --branch`
+read any branch path through `pi.ReadBranch`. `resume` runs
+`pi --session <id>`, with `PI_CODING_AGENT_DIR` set when the agent dir is not
+`~/.pi/agent`. A changed file is read again from the start.
 
 Cursor CLI transcripts are
 `~/.cursor/projects/<slug>/agent-transcripts/<id>/<id>.jsonl`, with subagents
@@ -530,10 +536,11 @@ All result types are plain structs with JSON tags; `--json` prints them as is.
 ccli accounts                      accounts, identity, sessions, 30-day usage, live sessions
 ccli sessions [-a acct] [--days N] [--dir folder] [--tool claude|codex] [--project p] [--model m] [-q text] [--sort last|cost|tokens|active] [-n N] [--hidden]
 ccli projects [folder] [--depth N] [--sort last|cost|sessions|path]   folders sessions started in, at or below folder (default .)
-ccli show <id>                     one session: totals, cost split, tree of subagents and runs, links, copies, resume command
-ccli log <id> [N | N-M | last]     turns: the list with costs, or turns in full [--tools --thinking --context --raw --all --sort cost]
+ccli show <id>                     one session: totals, cost split, tree of subagents and runs, Pi branches, links, copies, resume command
+ccli tree <id>                     collapsed branch tree of a Pi session
+ccli log <id> [N | N-M | last]     turns: the list with costs, or turns in full [--branch id|label|#N --tools --thinking --context --raw --all --sort cost]
 ccli log <id> --agent <a>          a subagent's transcript; --run <r> a workflow run's agents
-ccli view [id] [--dir folder] [--tool t]   interactive browser: sessions, turns, agents
+ccli view [id] [--branch b] [--dir folder] [--tool t]   interactive browser: sessions, branches, turns, agents
 ccli prompts [-a acct] [--days N] [--dir folder] [--tool t] [--project p] [-q text] [--sort last|cost|tokens|tools|duration|length] [-n N] [--hidden]
 ccli stats [-a acct] [--days N]    overview: KPIs, daily chart, projects, models, hour x weekday, session shape, skills
 ccli quota [-a acct] [--offline]   subscription limits per account, asked of the tools now

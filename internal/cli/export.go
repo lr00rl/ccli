@@ -27,13 +27,14 @@ func cmdExport(ctx context.Context, a *app, args []string) error {
 	thinking := fs.Bool("thinking", false, "include the model's thinking")
 	withContext := fs.Bool("context", false, "include text the tool added (skills, reminders, peer messages)")
 	all := fs.Bool("all", false, "include turns started by tasks, other sessions and the system")
+	branch := fs.String("branch", "", "export a specific branch of a Pi session (entry id, prefix, label, or #leaf)")
 	in := copyFlag(fs)
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) < 1 || len(pos) > 2 {
-		return errors.New("usage: ccli export [-a account] <session> [turn | from-to | last] [--out file] [--format md|jsonl]")
+		return errors.New("usage: ccli export [-a account] <session> [turn | from-to | last] [--branch id|label|#N] [--out file] [--format md|jsonl]")
 	}
 	if pos[0], err = withAccount(pos[0], *in); err != nil {
 		return err
@@ -49,7 +50,7 @@ func cmdExport(ctx context.Context, a *app, args []string) error {
 	}
 	a.refreshCursorFor(ctx, []string{acct}, nil)
 	ref := acct + ":" + id
-	list, err := svc.Turns(ctx, ref)
+	list, err := svc.BranchTurns(ctx, ref, *branch)
 	if err != nil {
 		return err
 	}
@@ -63,7 +64,7 @@ func cmdExport(ctx context.Context, a *app, args []string) error {
 			return err
 		}
 	}
-	details, err := svc.TurnRange(ctx, ref, from, to, *all)
+	details, err := svc.BranchTurnRange(ctx, ref, *branch, from, to, *all)
 	if err != nil && !(query.Partial(err) && len(details) > 0) {
 		return err
 	}

@@ -207,11 +207,16 @@ func (v *viewer) sessionItem(row query.SessionRow, cols sessionCols) item {
 			if n := cols.tagCells(w); n > 0 {
 				line += tagged(padCells(row.Tag, n)) + " "
 			}
-			return line + title
+			ttl := title
+			if row.Leaves > 1 {
+				ttl += dim(fmt.Sprintf(" +%d branches", row.Leaves))
+			}
+			return line + ttl
 		},
-		search: strings.ToLower(title + " " + row.Tag + " " + row.ID + " " + row.Cwd + " " + row.Account),
-		id:     ref,
-		tag:    row.Tag,
+		search:   strings.ToLower(title + " " + row.Tag + " " + row.ID + " " + row.Cwd + " " + row.Account),
+		id:       ref,
+		tag:      row.Tag,
+		branches: row.Leaves > 1,
 		load: func() (any, error) {
 			d, err := v.src.Session(v.ctx, ref)
 			if err != nil {
@@ -233,9 +238,21 @@ func (v *viewer) sessionItem(row query.SessionRow, cols sessionCols) item {
 	}
 }
 
-// turnsScreen lists a session's turns; the preview is the turn in full.
+// turnsScreen lists a session's active-branch turns; the preview is the turn in full.
 func (v *viewer) turnsScreen(ref string) (*screen, error) {
-	l, err := v.src.Turns(v.ctx, ref)
+	return v.turnsScreenBranch(ref, "")
+}
+
+// turnsScreenBranch lists turns of a session (or of a specific Pi branch when
+// branchRef is non-empty).
+func (v *viewer) turnsScreenBranch(ref, branchRef string) (*screen, error) {
+	var l *query.TurnList
+	var err error
+	if branchRef == "" {
+		l, err = v.src.Turns(v.ctx, ref)
+	} else {
+		l, err = v.src.BranchTurns(v.ctx, ref, branchRef)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -243,10 +260,27 @@ func (v *viewer) turnsScreen(ref string) (*screen, error) {
 	if title == "" {
 		title = query.ShortID(l.Session.ID)
 	}
+	if l.BranchID != "" {
+		btag := query.ShortID(l.BranchID)
+		if l.BranchLabel != "" {
+			btag = l.BranchLabel
+		}
+		title += " [" + btag + "]"
+	}
 	s := newScreen(title, turnsRole)
-	s.rebuild = func(v *viewer) ([]item, error) { return v.turnItems(ref, l), nil }
-	s.list.set(v.turnItems(ref, l))
-	s.hint = fmt.Sprintf("%d typed · %s", l.Human(), render.USD(l.Session.Cost.USD))
+	s.sessionRef = ref
+	s.hasBranches = l.Session.Leaves > 1
+	s.rebuild = func(v *viewer) ([]item, error) { return v.turnItemsBranch(ref, branchRef, l), nil }
+	s.list.set(v.turnItemsBranch(ref, branchRef, l))
+	if l.BranchID != "" {
+		var branchCost float64
+		for _, tr := range l.Turns {
+			branchCost += tr.Total()
+		}
+		s.hint = fmt.Sprintf("%d typed on branch · %s native", l.Human(), render.USD(branchCost))
+	} else {
+		s.hint = fmt.Sprintf("%d typed · %s", l.Human(), render.USD(l.Session.Cost.USD))
+	}
 	// Start on the latest turn: that is usually the one being looked for.
 	if n := len(s.list.shown); n > 0 && !v.sortCost {
 		s.list.cursor = n - 1
@@ -255,6 +289,10 @@ func (v *viewer) turnsScreen(ref string) (*screen, error) {
 }
 
 func (v *viewer) turnItems(ref string, l *query.TurnList) []item {
+	return v.turnItemsBranch(ref, "", l)
+}
+
+func (v *viewer) turnItemsBranch(ref, branchRef string, l *query.TurnList) []item {
 	turns := make([]query.TurnRow, 0, len(l.Turns))
 	for _, t := range l.Turns {
 		if v.allTurns || t.Kind == "human" {
@@ -286,7 +324,13 @@ func (v *viewer) turnItems(ref string, l *query.TurnList) []item {
 			id:     fmt.Sprint(tr.Seq),
 			dim:    tr.Kind != "human",
 			load: func() (any, error) {
-				ds, err := v.src.TurnRange(v.ctx, ref, tr.Seq, tr.Seq, true)
+				var ds []*query.TurnDetail
+				var err error
+				if branchRef == "" {
+					ds, err = v.src.TurnRange(v.ctx, ref, tr.Seq, tr.Seq, true)
+				} else {
+					ds, err = v.src.BranchTurnRange(v.ctx, ref, branchRef, tr.Seq, tr.Seq, true)
+				}
 				if len(ds) == 0 {
 					return nil, err
 				}

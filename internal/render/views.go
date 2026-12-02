@@ -116,6 +116,9 @@ func (t Term) Sessions(p query.SessionPage, showAccount bool) {
 		if n := s.Subagents; n > 0 {
 			ttl += t.dim(fmt.Sprintf(" +%d agents", n))
 		}
+		if s.Leaves > 1 {
+			ttl += t.dim(fmt.Sprintf(" +%d branches", s.Leaves))
+		}
 		r = append(r, id)
 		if tagged {
 			r = append(r, t.tag(s.Tag))
@@ -215,6 +218,9 @@ func (t Term) narrowSessions(ss []query.SessionRow, showAccount, tagged bool) {
 		}
 		if s.Subagents > 0 {
 			ttl += fmt.Sprintf(" +%d agents", s.Subagents)
+		}
+		if s.Leaves > 1 {
+			ttl += fmt.Sprintf(" +%d branches", s.Leaves)
 		}
 		line := fit(ttl, max(t.Width-2, 1))
 		meta := strings.Join(nonEmpty(s.Project, shortModels(s.Models), Dur(s.ActiveMS), Num(s.Tokens.InOut())+" tokens"), " · ")
@@ -459,6 +465,10 @@ func (t Term) Session(d *query.SessionDetail, all bool) {
 		t.tree(d, all)
 	}
 
+	if d.Leaves > 1 || hasBranchLabels(d.Branches) {
+		t.Branches(d, false)
+	}
+
 	if len(d.Links) > 0 {
 		t.println()
 		t.println(t.accent("Related sessions"))
@@ -513,6 +523,9 @@ func (t Term) Session(d *query.SessionDetail, all bool) {
 	t.println(t.accent("Turns"))
 	ref := d.Account + ":" + query.ShortID(d.ID)
 	t.printf("  %s\n", t.dim("ccli log "+ref+" lists every prompt with what it cost · ccli view "+ref+" browses them"))
+	if d.Leaves > 1 {
+		t.printf("  %s\n", t.dim("ccli tree "+ref+" shows the branch tree · --branch <id|label|#N> reads one branch"))
+	}
 	t.println()
 
 	t.println(t.accent("Resume"))

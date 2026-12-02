@@ -47,13 +47,15 @@ type TurnRow struct {
 // Total is the turn's cost with what its agents spent.
 func (t TurnRow) Total() float64 { return t.Cost + t.AgentCost }
 
-// TurnList is every turn of one session.
+// TurnList is every turn of one session (or of one branch when BranchID is set).
 type TurnList struct {
-	Session SessionRow `json:"session"`
-	Path    string     `json:"path"`
-	Missing bool       `json:"transcript_missing"`
-	Turns   []TurnRow  `json:"turns"`
-	Read    int64      `json:"-"` // bytes of the transcript the index has read
+	Session     SessionRow `json:"session"`
+	Path        string     `json:"path"`
+	Missing     bool       `json:"transcript_missing"`
+	BranchID    string     `json:"branch_id,omitempty"`
+	BranchLabel string     `json:"branch_label,omitempty"`
+	Turns       []TurnRow  `json:"turns"`
+	Read        int64      `json:"-"` // bytes of the transcript the index has read
 }
 
 // Human counts the turns a person started.
@@ -69,13 +71,15 @@ func (l *TurnList) Human() int {
 
 // TurnDetail is one turn read from the transcript.
 type TurnDetail struct {
-	Session SessionRow  `json:"session"`
-	Row     TurnRow     `json:"turn"`
-	Turn    *conv.Turn  `json:"conversation"`
-	Agents  []AgentNode `json:"agents"` // started in this turn, nested
-	Runs    []RunInfo   `json:"workflow_runs"`
-	Prev    int         `json:"prev"` // -1 when there is none
-	Next    int         `json:"next"`
+	Session     SessionRow  `json:"session"`
+	Row         TurnRow     `json:"turn"`
+	Turn        *conv.Turn  `json:"conversation"`
+	Agents      []AgentNode `json:"agents"` // started in this turn, nested
+	Runs        []RunInfo   `json:"workflow_runs"`
+	Prev        int         `json:"prev"` // -1 when there is none
+	Next        int         `json:"next"`
+	BranchID    string      `json:"branch_id,omitempty"`
+	BranchLabel string      `json:"branch_label,omitempty"`
 }
 
 // AgentNode is a subagent with the subagents it started.
