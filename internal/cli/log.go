@@ -40,6 +40,7 @@ func cmdLog(ctx context.Context, a *app, args []string) error {
 	fs.BoolVar(&opt.Raw, "raw", false, "print prompts and replies as recorded, without markdown rendering")
 	agent := fs.String("agent", "", "print a subagent's transcript (agent id or prefix)")
 	run := fs.String("run", "", "list a workflow run's agents (run id or prefix)")
+	branch := fs.String("branch", "", "read a specific branch of a Pi session (entry id, prefix, label, or #leaf)")
 	noPager := fs.Bool("no-pager", false, "do not page long output")
 	in := copyFlag(fs)
 	pos, err := parse(fs, args)
@@ -47,7 +48,7 @@ func cmdLog(ctx context.Context, a *app, args []string) error {
 		return err
 	}
 	if len(pos) < 1 || len(pos) > 2 {
-		return errors.New("usage: ccli log [-a account] <session> [turn | from-to | last] [--detail full|reply] [--tools] [--thinking] [--agent id] [--run id]")
+		return errors.New("usage: ccli log [-a account] <session> [turn | from-to | last] [--branch id|label|#N] [--detail full|reply] [--tools] [--thinking] [--agent id] [--run id]")
 	}
 	if pos[0], err = withAccount(pos[0], *in); err != nil {
 		return err
@@ -99,7 +100,7 @@ func cmdLog(ctx context.Context, a *app, args []string) error {
 		}
 		return a.page(t, *noPager, func(t render.Term) { t.RunAgents(info, nodes, status, ref) })
 	case len(pos) == 1 && reply:
-		l, err := svc.Turns(ctx, ref)
+		l, err := svc.BranchTurns(ctx, ref, *branch)
 		if err != nil {
 			return err
 		}
@@ -107,7 +108,7 @@ func cmdLog(ctx context.Context, a *app, args []string) error {
 			return fmt.Errorf("session %s has no turns", query.ShortID(l.Session.ID))
 		}
 		from, to := l.Turns[0].Seq, l.Turns[len(l.Turns)-1].Seq
-		details, err := svc.TurnRange(ctx, ref, from, to, *all)
+		details, err := svc.BranchTurnRange(ctx, ref, *branch, from, to, *all)
 		if err != nil && !(query.Partial(err) && len(details) > 0) {
 			return err
 		}
@@ -122,7 +123,7 @@ func cmdLog(ctx context.Context, a *app, args []string) error {
 		}
 		return a.pageTurns(t, *noPager, details, opt)
 	case len(pos) == 1:
-		l, err := svc.Turns(ctx, ref)
+		l, err := svc.BranchTurns(ctx, ref, *branch)
 		if err != nil {
 			return err
 		}
@@ -138,7 +139,7 @@ func cmdLog(ctx context.Context, a *app, args []string) error {
 	if err != nil {
 		return err
 	}
-	details, err := svc.TurnRange(ctx, ref, from, to, *all)
+	details, err := svc.BranchTurnRange(ctx, ref, *branch, from, to, *all)
 	if err != nil && !(query.Partial(err) && len(details) > 0) {
 		return err
 	}

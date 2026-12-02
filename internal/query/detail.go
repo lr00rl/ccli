@@ -18,16 +18,17 @@ import (
 // SessionDetail is everything ccli knows about one session.
 type SessionDetail struct {
 	SessionRow
-	ByModel   []Share    `json:"by_model"`
-	Files     []FileInfo `json:"files"`
-	Runs      []RunInfo  `json:"workflow_runs"`
-	Tools     []Count    `json:"tools"`
-	Skills    []Count    `json:"skills"`
-	Commands  []Count    `json:"commands"` // slash commands typed in the session
-	Moves     []Move     `json:"moves"`    // copies, moves and forks ccli made of it
-	Links     []Link     `json:"links"`
-	Processes int        `json:"processes_with_own_totals"`
-	Resume    Resume     `json:"resume"`
+	ByModel   []Share     `json:"by_model"`
+	Files     []FileInfo  `json:"files"`
+	Runs      []RunInfo   `json:"workflow_runs"`
+	Branches  []BranchRow `json:"branches,omitempty"`
+	Tools     []Count     `json:"tools"`
+	Skills    []Count     `json:"skills"`
+	Commands  []Count     `json:"commands"` // slash commands typed in the session
+	Moves     []Move      `json:"moves"`    // copies, moves and forks ccli made of it
+	Links     []Link      `json:"links"`
+	Processes int         `json:"processes_with_own_totals"`
+	Resume    Resume      `json:"resume"`
 	// Edits are the files Cursor's agents wrote in the conversation, from
 	// Cursor's AI code tracking; nil outside Cursor or when none are known.
 	Edits *cursoredits.Edits `json:"cursor_edits,omitempty"`
@@ -272,6 +273,9 @@ func (d *DB) session(ctx context.Context, ref string) (*SessionDetail, error) {
 		return nil, err
 	}
 	if err := d.fillMoves(ctx, det); err != nil {
+		return nil, err
+	}
+	if err := d.fillBranches(ctx, det); err != nil {
 		return nil, err
 	}
 	d.fillCursor(ctx, det)

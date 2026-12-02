@@ -26,6 +26,12 @@ func (fakeSrc) Turns(context.Context, string) (*query.TurnList, error)        { 
 func (fakeSrc) TurnRange(context.Context, string, int, int, bool) ([]*query.TurnDetail, error) {
 	return nil, errBusy
 }
+func (fakeSrc) BranchTurns(context.Context, string, string) (*query.TurnList, error) {
+	return nil, errBusy
+}
+func (fakeSrc) BranchTurnRange(context.Context, string, string, int, int, bool) ([]*query.TurnDetail, error) {
+	return nil, errBusy
+}
 func (fakeSrc) Agent(context.Context, string, string) (*query.AgentLog, error) { return nil, errBusy }
 func (fakeSrc) RunAgents(context.Context, string, string) (*query.RunInfo, []query.AgentNode, map[string]string, error) {
 	return nil, nil, nil, errBusy

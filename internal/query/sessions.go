@@ -36,7 +36,7 @@ WITH f AS (
 SELECT f.account, f.session_id, COALESCE(m.cwd, ''), COALESCE(m.custom_title, ''), COALESCE(m.ai_title, ''),
   COALESCE(m.summary, ''), COALESCE(m.first_prompt, ''), COALESCE(f.started, 0), COALESCE(f.last, 0), f.active,
   f.typed, f.other, f.tools, f.subagents, f.runs, f.project_key, COALESCE(f.team, ''), COALESCE(f.agent_name, ''),
-  COALESCE(m.missing, 1), COALESCE(m.git_branch, ''), COALESCE(m.entrypoint, ''), COALESCE(m.version, '')
+  COALESCE(m.missing, 1), COALESCE(m.git_branch, ''), COALESCE(m.entrypoint, ''), COALESCE(m.version, ''), COALESCE(m.leaves, 0)
 FROM f
 LEFT JOIN files m ON m.id = f.main_id
 WHERE COALESCE(f.last, 0) >= ?1 AND COALESCE(f.started, 0) <= ?2`
@@ -90,7 +90,7 @@ func (d *DB) querySessions(ctx context.Context, f Filter, only *skey) ([]Session
 		var missing int
 		if err := rows.Scan(&s.Account, &s.ID, &s.Cwd, &custom, &ai, &summary, &prompt, &started, &last, &s.ActiveMS,
 			&s.Prompts, &s.OtherPrompts, &s.ToolCalls, &s.Subagents, &s.Runs, &s.ProjectKey, &s.Team, &s.AgentName,
-			&missing, &s.GitBranch, &s.Entrypoint, &s.Version); err != nil {
+			&missing, &s.GitBranch, &s.Entrypoint, &s.Version, &s.Leaves); err != nil {
 			return nil, err
 		}
 		if !f.wantsAccount(s.Account) {

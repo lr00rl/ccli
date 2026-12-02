@@ -3,7 +3,7 @@ package store
 import "context"
 
 // readTables hold the rows read from a transcript, each keyed by file_id.
-var readTables = []string{"responses", "activity", "tools", "links", "processes", "snapshots", "spawns", "turns"}
+var readTables = []string{"responses", "activity", "tools", "links", "processes", "snapshots", "spawns", "turns", "branches"}
 
 // Forget removes one session of one account from the index: its files and
 // every row read from them, and its workflow runs. Tags, hide marks and the

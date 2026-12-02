@@ -24,13 +24,17 @@ func cmdView(ctx context.Context, a *app, args []string) error {
 	dirFlag(fs, &scope)
 	toolFlag(fs, &scope)
 	tools := fs.Bool("tools", false, "expand tool calls inside each turn")
+	branch := fs.String("branch", "", "with a Pi session: open a specific branch (entry id, prefix, label, or #leaf)")
 	in := fs.String("a", "", "with a session: its copy in this account (same as <account>:<id>); without one: list only this account")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) > 1 {
-		return errors.New("usage: ccli view [-a account] [session]")
+		return errors.New("usage: ccli view [-a account] [--branch id|label|#N] [session]")
+	}
+	if len(pos) == 0 && *branch != "" {
+		return errors.New("--branch requires a session id")
 	}
 	if len(pos) == 1 {
 		if pos[0], err = withAccount(pos[0], *in); err != nil {
@@ -62,5 +66,5 @@ func cmdView(ctx context.Context, a *app, args []string) error {
 		a.refreshCursorFor(ctx, nil, scope.Tools)
 	}
 	svc.CacheSessions()
-	return tui.Run(ctx, svc, ref, scope, tui.Options{Tools: *tools || a.verbose})
+	return tui.Run(ctx, svc, ref, scope, tui.Options{Tools: *tools || a.verbose, Branch: *branch})
 }

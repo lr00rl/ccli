@@ -184,6 +184,7 @@ Long output goes through your pager.
 ```sh
 ccli view                     # browse all sessions
 ccli view 7a93706c            # start at one session's turns
+ccli view 01a1c501 --branch '#3'   # open one branch of a Pi session
 ```
 
 ![ccli view: the turn list on the left and the selected turn on the right](docs/images/view.png)
@@ -199,8 +200,64 @@ calls. `T` and `c` toggle thinking and added context. `ccli view --tools` and
 `ccli view --verbose` start with the calls already expanded. In the sessions
 list, `m` marks sessions and `x` hides the marked ones (or the selected one)
 after asking; `H` lists hidden sessions, where `u` brings them back; `#`
-tags the selected session in a line at the bottom. The mouse wheel scrolls
-the pane under the pointer; `?` lists every key.
+tags the selected session in a line at the bottom; `b` / `B` opens the branch
+explorer on any multi-branch Pi session (and `ccli view <id>` opens it
+automatically when the session has branches). The mouse wheel scrolls the pane
+under the pointer; `?` lists every key.
+
+### Pi session branches
+
+Pi stores every session as an append-only tree (`id` / `parentId`), so `/tree`
+can split one long session into several parallel branches. ccli indexes the
+collapsed branch topology (roots, fork points, leaves, and native Pi `label`
+bookmarks) without mutating Pi's files, and marks multi-branch sessions with
+`+N branches` in `ccli sessions`.
+
+```sh
+ccli tree 01a1c501                     # collapsed branch graph with 8-char entry IDs
+ccli log 01a1c501 --branch '#3'        # turn list for leaf #3
+ccli log 01a1c501 --branch 055a4419 68 # one turn from that branch in full
+ccli log 01a1c501 --branch ios-opt     # resolve a branch by its Pi label
+ccli export 01a1c501 --branch '#3' --out rollout.md
+ccli view 01a1c501                     # press B to browse branches interactively
+```
+
+```text
+Cluster migration & gateway rollout
+01a1c501 · pi · 4 leaves · 2 forks
+
+  512934d2  Audit cluster topology and plan migration                 36t · 5c · 11-24 18:03
+  ├─ 2f19ce53 #1  Quick dry run on staging node                        1t · 11-24 19:08
+  └─ 38abf6cb  Roll out new config and verify health                  23t · 2c · 11-27 01:49
+     ├─ 055a4419 #2 [rollout]  Canary rollout across fleet             9t · 2c · 12-01 02:50
+     ├─ 5a374541 #3 [proxy]    Investigate fake-ip routing             8t · 1c · 11-30 03:05
+     └─ 70b9d116 ● #4 [firewall]  Audit FortiGate gateway rules        5t · 1c · 12-02 07:10
+  ccli log pi:01a1c501 --branch <id|label|#N> reads one branch · in pi: /br <id> switches to it
+```
+
+Inside `ccli view`, opening a multi-branch Pi session (`ccli view <id>`) lands
+directly on its interactive branch tree (pass `--branch <id|label|#N>` to jump
+straight into one branch's flat turn list). From the sessions list or any turn
+list, pressing `b` or `B` opens or returns to the branch tree:
+
+- **Inline turn browsing in the tree**: press `Enter`, `Space`, or `→` / `l` on
+  any branch segment to expand its turns right in place underneath that node
+  (`e` expands all segments, `E` collapses all, `←` / `h` returns from a turn
+  to its segment or collapses it). Moving onto any expanded turn loads its full
+  conversation transcript in the right pane, where `t` (expand tools), `]` / `[`
+  (tool-call inspector), `T` (thinking), `c` (context), `o` (turn subagents),
+  and `y` (copy prompt) all work directly without leaving the tree.
+- **Solo one complete branch**: press `b` (from either a segment row or an
+  expanded turn inside it) to switch to a focused view of that single branch
+  from Turn 1 through the selected node, grouped by subtle ancestor-segment
+  headers so fork boundaries remain visible while unrelated branches stay out
+  of the way (preserving your exact turn position, with full-branch `/` search
+  and `s` cost sorting). Press `b` or `Esc` to return to the full branch tree.
+- **Focused branch views**: press `v` to cycle **Graph -> Forks -> Leaves**,
+  `F` or `L` to toggle directly, `p` to jump to the parent fork point, `0` to
+  return to the active leaf, `[` / `]` on a segment to step between leaves, or
+  `y` on a segment to copy its 8-character entry ID for `ccli log --branch` or
+  Pi's `/br <id>` command.
 
 ```sh
 ccli prompts --sort cost      # your costliest prompts across all sessions
@@ -488,6 +545,14 @@ name from `subagent-artifacts/<run id>_<agent>_meta.json`, instead of a
 session of its own. A session forked with `parentSession` in another place
 stays a session.
 
+For a Pi session with multiple branches (`/tree`), ccli indexes the collapsed
+branch tree (fork points, leaves, Pi `label` bookmarks, prompt and compaction
+counts, and native cost). `sessions` marks multi-branch sessions with
+`+N branches`, `show` and `ccli tree <id>` print the collapsed tree with
+8-character entry IDs, `log`, `export`, and `view` accept
+`--branch <id|label|#N>` to inspect any branch path, and `B` in `ccli view`
+opens the branch selector screen.
+
 For a Cursor CLI or IDE session, `show` also lists the files its agents
 wrote, newest first, with the models that wrote them. Cursor records these
 in `~/.cursor/ai-tracking/ai-code-tracking.db` for the chat and its
@@ -504,11 +569,12 @@ when it is zero, and the list of files written is the fuller record.
 | `ccli accounts` | accounts with email, sessions, 30-day usage and what is running now |
 | `ccli sessions` | sessions with tokens and cost; filter by account, days, folder (`--dir`), agent (`--tool`), project, model, title; `--hidden` for hidden ones |
 | `ccli projects [folder]` | the folders sessions started in, at or below a folder (the current one by default), with sessions, tokens and cost |
-| `ccli show <id>` | one session: models, cost split, agent tree, workflow runs, tools, resume command |
-| `ccli log <id> [turn\|N-M\|last]` | the session turn by turn, or turns in full; `--detail reply` for the prompt and last reply; `--agent` and `--run` for agents |
-| `ccli export <id> [turn\|N-M\|last]` | a readable transcript for handoff (`--detail reply` for prompt and last reply, `--format jsonl`, `--agents`, `--out file`); not a file any tool can resume |
+| `ccli show <id>` | one session: models, cost split, agent tree, Pi branches, workflow runs, tools, resume command |
+| `ccli tree <id>` | collapsed branch tree of a Pi session (fork points, leaves, labels, and entry IDs) |
+| `ccli log <id> [turn\|N-M\|last]` | the session turn by turn, or turns in full; `--branch` reads one Pi branch; `--detail reply` for the prompt and last reply; `--agent` and `--run` for agents |
+| `ccli export <id> [turn\|N-M\|last]` | a readable transcript for handoff (`--branch` for one Pi branch, `--detail reply`, `--format jsonl`, `--agents`, `--out file`); not a file any tool can resume |
 | `ccli prompts` | your prompts across sessions; sort by cost, tools, duration, tokens or length |
-| `ccli view [id]` | interactive browser; `t` expands tools in the turn, `]` opens one call |
+| `ccli view [id]` | interactive browser; `B` opens a Pi session's branches, `t` expands tools in the turn, `]` opens one call |
 | `ccli stats` | dashboard: totals, daily chart, projects, models, accounts, hours, skills |
 | `ccli quota` | current limits: Claude and Codex windows, Cursor's billing cycle; `--offline` shows the last saved ones |
 | `ccli diff <a> <b>` | sessions only in one account, in both, ahead or diverged |
@@ -540,6 +606,7 @@ can sit before the command or after it.
 | copy | the same session, with the same id, in another account; `copy`, `move` and `resume -a` make one. Each copy is its own transcript. Copies share their beginning, and each counts only the work done in it | `<account>:<id>`, or the id with `-a <account>` |
 | fork | a new session with a new id, made from a session, whole or through one turn | its own id |
 | turn | a prompt and the work it led to, numbered in `ccli log` | `ccli log <id> <turn>`, `ccli fork <id> --turn <turn>` |
+| branch | one path through a Pi session's entry tree, ending at a leaf or fork point | `--branch <entry id\|prefix\|label\|#leaf>` on `log`, `export`, `view`; `ccli tree <id>` |
 | agent | a subagent's transcript; it belongs to the session that started it | `ccli log <id> --agent <agent id>` |
 
 When a session is in more than one account and you name no account, one-session

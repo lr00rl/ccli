@@ -24,6 +24,7 @@ func init() {
 	commands["sessions"] = cmdSessions
 	commands["ls"] = cmdSessions
 	commands["show"] = cmdShow
+	commands["tree"] = cmdTree
 	commands["stats"] = cmdStats
 	commands["resume"] = cmdResume
 }
@@ -331,6 +332,48 @@ func cmdShow(ctx context.Context, a *app, args []string) error {
 		return a.printJSON(d)
 	}
 	a.term(c).Session(d, *all)
+	return nil
+}
+
+// cmdTree prints the collapsed branch tree of a Pi session.
+func cmdTree(ctx context.Context, a *app, args []string) error {
+	var c common
+	fs := newFlags("tree", a, &c)
+	in := copyFlag(fs)
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return errors.New("usage: ccli tree [-a account] <session id or prefix>")
+	}
+	ref, err := withAccount(pos[0], *in)
+	if err != nil {
+		return err
+	}
+	svc, err := a.prepare(ctx, c, accountsOf(*in))
+	if err != nil {
+		return err
+	}
+	defer a.close()
+	acct, id, err := a.resolveReadSession(ctx, svc, ref, c)
+	if err != nil {
+		return err
+	}
+	ref = acct + ":" + id
+	a.refreshCursorFor(ctx, []string{acct}, nil)
+	d, err := svc.Session(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if c.json {
+		return a.printJSON(map[string]any{
+			"session":  d.SessionRow,
+			"leaves":   d.Leaves,
+			"branches": d.Branches,
+		})
+	}
+	a.term(c).Branches(d, true)
 	return nil
 }
 

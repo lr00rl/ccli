@@ -135,6 +135,31 @@ CREATE INDEX IF NOT EXISTS transfers_path ON transfers(path);
 CREATE INDEX IF NOT EXISTS transfers_session ON transfers(session_id);
 CREATE TABLE IF NOT EXISTS hidden(session_id TEXT PRIMARY KEY, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS tags(session_id TEXT PRIMARY KEY, tag TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS branches(
+  file_id INTEGER NOT NULL,
+  end_id TEXT NOT NULL,
+  start_id TEXT NOT NULL,
+  parent_end_id TEXT NOT NULL DEFAULT '',
+  is_leaf INTEGER NOT NULL DEFAULT 0,
+  is_active INTEGER NOT NULL DEFAULT 0,
+  label TEXT NOT NULL DEFAULT '',
+  prompts INTEGER NOT NULL DEFAULT 0,
+  replies INTEGER NOT NULL DEFAULT 0,
+  tool_calls INTEGER NOT NULL DEFAULT 0,
+  compactions INTEGER NOT NULL DEFAULT 0,
+  first_ts INTEGER NOT NULL DEFAULT 0,
+  last_ts INTEGER NOT NULL DEFAULT 0,
+  first_prompt TEXT NOT NULL DEFAULT '',
+  last_prompt TEXT NOT NULL DEFAULT '',
+  input INTEGER NOT NULL DEFAULT 0,
+  output INTEGER NOT NULL DEFAULT 0,
+  cache_read INTEGER NOT NULL DEFAULT 0,
+  cache_write INTEGER NOT NULL DEFAULT 0,
+  cost REAL NOT NULL DEFAULT 0,
+  ord INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(file_id, end_id)
+);
+CREATE INDEX IF NOT EXISTS branches_file ON branches(file_id);
 `
 
 // columns are added to tables created by earlier versions. The schema only
@@ -165,6 +190,7 @@ var columns = []struct{ table, name, def string }{
 	{"runs", "agent_count", "INTEGER NOT NULL DEFAULT 0"},
 	{"runs", "journal_mtime", "INTEGER NOT NULL DEFAULT 0"},
 	{"runs", "state_mtime", "INTEGER NOT NULL DEFAULT 0"},
+	{"files", "leaves", "INTEGER NOT NULL DEFAULT 0"},
 }
 
 const indexes = `
@@ -486,7 +512,7 @@ func apply(ctx context.Context, tx *sql.Tx, u *Update, cost CostFunc) error {
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE files SET lines=0, skipped=0, typed_prompts=0, other_prompts=0, tool_calls=0, active_ms=0,
 			first_ts=0, last_ts=0, cwd='', custom_title='', ai_title='', summary='', first_prompt='', team_name='', agent_name='',
-			bridge_session_id='', entrypoint='', version='', git_branch='', cost_state_usd=0, has_cost_state=0, attribution='' WHERE id = ?`, f.ID); err != nil {
+			bridge_session_id='', entrypoint='', version='', git_branch='', cost_state_usd=0, has_cost_state=0, attribution='', leaves=0 WHERE id = ?`, f.ID); err != nil {
 			return err
 		}
 	}
@@ -498,8 +524,8 @@ func apply(ctx context.Context, tx *sql.Tx, u *Update, cost CostFunc) error {
 		WHERE id = ? RETURNING born`, f.Born, f.Born, f.Born, f.ID).Scan(&f.Born); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE files SET turn = ?, replay = ?, carry = ?, attribution = CASE WHEN attribution = '' THEN ? ELSE attribution END WHERE id = ?`,
-		r.State.Turn, boolInt(r.State.Replay), r.State.Carry, r.Attribution, f.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE files SET turn = ?, replay = ?, carry = ?, leaves = ?, attribution = CASE WHEN attribution = '' THEN ? ELSE attribution END WHERE id = ?`,
+		r.State.Turn, boolInt(r.State.Replay), r.State.Carry, r.Leaves, r.Attribution, f.ID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE files SET size=?, mtime=?, offset=?, head_hash=?, parser=?, prev_ts=?, missing=0,
@@ -640,6 +666,23 @@ func apply(ctx context.Context, tx *sql.Tx, u *Update, cost CostFunc) error {
 		for _, m := range p.Models {
 			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO snapshots(file_id, start_ms, offset, end_ms, model, input, output, cache_read, cache_write, web_search, cost, imported)
 				VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, f.ID, p.Start, p.Offset, p.End, m.Model, m.Input, m.Output, m.CacheRead, m.CacheWrite, m.WebSearch, m.CostUSD, boolInt(p.Imported)); err != nil {
+				return err
+			}
+		}
+	}
+	if u.Reset || len(r.Branches) > 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM branches WHERE file_id = ?`, f.ID); err != nil {
+			return err
+		}
+		for ord, b := range r.Branches {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO branches(
+				file_id, end_id, start_id, parent_end_id, is_leaf, is_active, label,
+				prompts, replies, tool_calls, compactions, first_ts, last_ts,
+				first_prompt, last_prompt, input, output, cache_read, cache_write, cost, ord)
+				VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+				f.ID, b.EndID, b.StartID, b.ParentEndID, boolInt(b.IsLeaf), boolInt(b.IsActive), b.Label,
+				b.Prompts, b.Replies, b.ToolCalls, b.Compactions, b.FirstTS, b.LastTS,
+				b.FirstPrompt, b.LastPrompt, b.Usage.Input, b.Usage.Output, b.Usage.CacheRead, b.Usage.Cache5m+b.Usage.Cache1h, b.Cost, ord); err != nil {
 				return err
 			}
 		}

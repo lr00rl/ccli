@@ -46,6 +46,13 @@ func (t Term) Turns(l *query.TurnList, all bool) {
 	t.println(t.bold(ttl))
 	other := len(l.Turns) - l.Human()
 	head := fmt.Sprintf("%s · %s · %s typed", s.ID[:min(8, len(s.ID))], s.Account, plural(l.Human(), "prompt"))
+	if l.BranchID != "" {
+		btag := query.ShortID(l.BranchID)
+		if l.BranchLabel != "" {
+			btag = l.BranchLabel + " (" + btag + ")"
+		}
+		head += " · branch " + btag
+	}
 	if other > 0 {
 		head += fmt.Sprintf(", %d from tasks and other sessions", other)
 	}
@@ -133,6 +140,9 @@ func (t Term) Turns(l *query.TurnList, all bool) {
 		t.println(t.dim(n))
 	}
 	t.println(t.dim(fmt.Sprintf("ccli log %s <turn> prints a turn in full · ccli view %s browses them", id, id)))
+	if l.BranchID != "" {
+		t.println(t.dim(fmt.Sprintf("add --branch %s to read a turn from this branch", query.ShortID(l.BranchID))))
+	}
 	if s.Tool == account.Claude {
 		t.println(t.dim(fmt.Sprintf("ccli fork %s --turn <turn> -a <account> continues the conversation from a turn as a new session", id)))
 	}
@@ -144,6 +154,13 @@ func (t Term) Turn(d *query.TurnDetail, opt LogOptions) {
 	title := fmt.Sprintf("Turn %d", r.Seq)
 	if tag := kindTag[r.Kind]; tag != "" {
 		title += " (" + tag + ")"
+	}
+	if d.BranchID != "" {
+		btag := query.ShortID(d.BranchID)
+		if d.BranchLabel != "" {
+			btag = d.BranchLabel + " " + btag
+		}
+		title += " [branch " + btag + "]"
 	}
 	t.println(t.bold(title) + t.dim("  "+d.Session.ID[:min(8, len(d.Session.ID))]+" · "+d.Session.Account+" · "+fit(d.Session.Title, max(20, t.Width-40))))
 	t.println(t.dim(joinWrap(turnFacts(t, r), " · ", max(30, t.Width))))
@@ -161,11 +178,15 @@ func (t Term) Turn(d *query.TurnDetail, opt LogOptions) {
 	}
 	nav := []string{}
 	id := d.Session.Account + ":" + query.ShortID(d.Session.ID)
+	branchFlag := ""
+	if d.BranchID != "" {
+		branchFlag = " --branch " + query.ShortID(d.BranchID)
+	}
 	if d.Prev >= 0 {
-		nav = append(nav, fmt.Sprintf("ccli log %s %d", id, d.Prev))
+		nav = append(nav, fmt.Sprintf("ccli log %s %d%s", id, d.Prev, branchFlag))
 	}
 	if d.Next >= 0 {
-		nav = append(nav, fmt.Sprintf("ccli log %s %d", id, d.Next))
+		nav = append(nav, fmt.Sprintf("ccli log %s %d%s", id, d.Next, branchFlag))
 	}
 	if len(nav) > 0 {
 		t.println()

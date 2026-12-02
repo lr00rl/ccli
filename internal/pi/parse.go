@@ -67,7 +67,7 @@ func FileSessionID(path string) string { return fileSessionID(path) }
 // at; a Pi file is re-read from the start whenever it changes, because a new
 // branch changes which leaf is current.
 func Parse(r io.Reader, session string, st transcript.State) (transcript.Result, error) {
-	res, _, err := read(r, session, st.Base, false)
+	res, _, err := readAt(r, session, st.Base, "", false)
 	return res, err
 }
 
@@ -85,38 +85,36 @@ func FindTurn(turns []conv.Turn, _ int64, seq int) *conv.Turn {
 
 // ReadRange reads the active branch of a session as turns.
 func ReadRange(path string) ([]conv.Turn, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	_, turns, err := read(f, "", 0, true)
+	_, turns, err := ReadBranch(path, "")
 	return turns, err
 }
 
 type rec struct {
-	off        int64
-	id         string
-	respID     string
-	parent     string
-	kind       string
-	ts         int64
-	role       string
-	text       string
-	think      string
-	images     int
-	model      string
-	usage      *use
-	title      string
-	cwd        string
-	sid        string
-	parentFile string
-	tools      []conv.Call
-	toolID     string
-	toolName   string
-	isErr      bool
-	summary    string
-	userRaw    json.RawMessage // a user message's content as written, to rebuild what pi sent
+	off         int64
+	id          string
+	respID      string
+	parent      string
+	kind        string
+	ts          int64
+	role        string
+	text        string
+	think       string
+	images      int
+	model       string
+	usage       *use
+	title       string
+	cwd         string
+	sid         string
+	parentFile  string
+	tools       []conv.Call
+	toolID      string
+	toolName    string
+	isErr       bool
+	summary     string
+	targetID    string          // label targetId
+	label       string          // label text (empty clears)
+	subagentIDs []string        // UUIDs mentioned in subagent toolResult text/details
+	userRaw     json.RawMessage // a user message's content as written, to rebuild what pi sent
 }
 
 type use struct {
@@ -125,7 +123,7 @@ type use struct {
 	hasCost             bool
 }
 
-func read(r io.Reader, session string, base int64, view bool) (transcript.Result, []conv.Turn, error) {
+func readAt(r io.Reader, session string, base int64, targetID string, view bool) (transcript.Result, []conv.Turn, error) {
 	res := transcript.NewResult(transcript.State{})
 	lines, err := linesOf(r, base, &res)
 	if err != nil {
@@ -154,7 +152,12 @@ func read(r io.Reader, session string, base int64, view bool) (transcript.Result
 	if header.ts > 0 {
 		res.FirstTS = header.ts
 	}
-	active := activeSet(tree)
+	active, err := activePath(tree, targetID)
+	if err != nil {
+		return res, nil, err
+	}
+	labels := resolveLabels(tree)
+	res.Branches, res.Leaves = buildBranches(tree, active, labels)
 	var turns []conv.Turn
 	cur := 0
 	var prev int64
@@ -197,10 +200,7 @@ func read(r io.Reader, session string, base int64, view bool) (transcript.Result
 				turns = append(turns, conv.Turn{Seq: cur, Offset: rc.off, Speaker: Speaker, Entries: []conv.Entry{{
 					Kind: conv.KindPrompt, At: ms(rc.ts), Text: text, Label: transcript.PromptHuman, Images: rc.images,
 				}}})
-				keep := text
-				if utf8.RuneCountInString(keep) > transcript.MaxPromptText {
-					keep = string([]rune(keep)[:transcript.MaxPromptText])
-				}
+				keep := clampRunes(text, transcript.MaxPromptText)
 				res.Turns = append(res.Turns, transcript.Turn{
 					Seq: cur, Offset: rc.off, PromptID: rc.id, TS: rc.ts, Kind: transcript.PromptHuman,
 					Text: keep, Chars: utf8.RuneCountInString(text), Images: rc.images,
@@ -235,10 +235,22 @@ func read(r io.Reader, session string, base int64, view bool) (transcript.Result
 					res.ToolCalls++
 					res.Tools[c.Name]++
 					stat(res.TurnStats, cur).ToolCalls++
+					if c.Name == "subagent" || c.Name == "subagent_launch" {
+						stat(res.TurnStats, cur).Agents++
+						if c.ID != "" {
+							res.Spawns = append(res.Spawns, transcript.Spawn{ToolUseID: c.ID, Tool: c.Name, Turn: cur})
+						}
+					}
 				}
 			case "toolResult":
 				if c := calls[rc.toolID]; c != nil {
 					c.Output, c.OutputLen, c.IsError, c.Done = clip(rc.text), len(rc.text), rc.isErr, true
+				}
+				if (rc.toolName == "subagent" || rc.toolName == "subagent_launch") && len(rc.subagentIDs) > 0 {
+					for _, rid := range rc.subagentIDs {
+						res.Spawns = append(res.Spawns, transcript.Spawn{ToolUseID: rid, Tool: rc.toolName, Turn: cur})
+						res.Targets[rid] = rid
+					}
 				}
 			case "system":
 				// System messages are Pi's prompt and tool list, not a turn.
@@ -337,49 +349,6 @@ func split(recs []rec) (header rec, tree []rec) {
 	return header, tree
 }
 
-// activeSet marks the path from the last leaf to its root. A leaf is an
-// entry nothing else points at; Pi appends, so the last leaf is the one the
-// conversation is on.
-func activeSet(tree []rec) map[int]bool {
-	idx := map[string]int{}
-	kids := make([]int, len(tree))
-	for i, rc := range tree {
-		if rc.id != "" {
-			idx[rc.id] = i
-		}
-	}
-	for _, rc := range tree {
-		if j, ok := idx[rc.parent]; ok {
-			kids[j]++
-		}
-	}
-	leaf := -1
-	for i, rc := range tree {
-		if rc.id != "" && kids[i] == 0 {
-			leaf = i
-		}
-	}
-	active := map[int]bool{}
-	if leaf < 0 {
-		for i := range tree {
-			active[i] = true
-		}
-		return active
-	}
-	for i := leaf; i >= 0; {
-		if active[i] {
-			break
-		}
-		active[i] = true
-		j, ok := idx[tree[i].parent]
-		if !ok {
-			break
-		}
-		i = j
-	}
-	return active
-}
-
 func decode(off int64, body []byte) (rec, bool) {
 	var raw struct {
 		Type          string          `json:"type"`
@@ -394,13 +363,19 @@ func decode(off int64, body []byte) (rec, bool) {
 		Model         string          `json:"model"`
 		Summary       string          `json:"summary"`
 		Kind          string          `json:"kind"`
+		TargetID      string          `json:"targetId"`
+		Label         string          `json:"label"`
 		Usage         *rawUse         `json:"usage"`
 		Message       json.RawMessage `json:"message"`
 	}
 	if json.Unmarshal(body, &raw) != nil || raw.Type == "" {
 		return rec{}, false
 	}
-	rc := rec{off: off, id: raw.ID, kind: raw.Type, ts: iso(raw.Timestamp), cwd: raw.Cwd, title: raw.Name, summary: raw.Summary, parentFile: raw.ParentSession}
+	rc := rec{
+		off: off, id: raw.ID, kind: raw.Type, ts: iso(raw.Timestamp),
+		cwd: raw.Cwd, title: raw.Name, summary: raw.Summary, parentFile: raw.ParentSession,
+		targetID: raw.TargetID, label: raw.Label,
+	}
 	if raw.ParentID != nil {
 		rc.parent = *raw.ParentID
 	}
@@ -417,6 +392,7 @@ func decode(off int64, body []byte) (rec, bool) {
 	var msg struct {
 		Role       string          `json:"role"`
 		Content    json.RawMessage `json:"content"`
+		Details    json.RawMessage `json:"details"`
 		Timestamp  int64           `json:"timestamp"`
 		Provider   string          `json:"provider"`
 		Model      string          `json:"model"`
@@ -443,6 +419,9 @@ func decode(off int64, body []byte) (rec, bool) {
 		rc.userRaw = msg.Content
 	}
 	rc.toolID, rc.toolName, rc.isErr = msg.ToolCallID, msg.ToolName, msg.IsError
+	if msg.Role == "toolResult" && (msg.ToolName == "subagent" || msg.ToolName == "subagent_launch") {
+		rc.subagentIDs = extractSubagentRunIDs(rc.text + " " + string(msg.Details))
+	}
 	return rc, true
 }
 

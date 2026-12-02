@@ -475,13 +475,15 @@ func fullReread(t account.Tool) bool {
 	return t == account.Pi || t == account.Cursor
 }
 
-// fileParser is the parser stamp stored on a file. Cursor's clock and model
-// are read by a newer parser than Claude's; bumping only these keeps a
-// Claude transcript from being read again.
+// fileParser is the parser stamp stored on a file. Cursor and Pi carry their
+// own versions so format improvements only re-read their files and leave
+// Claude and Codex transcripts untouched.
 func fileParser(t account.Tool) int {
 	switch t {
 	case account.Cursor, account.CursorIDE:
 		return 6
+	case account.Pi:
+		return 5
 	default:
 		return ParserVersion
 	}
@@ -674,9 +676,16 @@ func parseOne(j job) parsed {
 		res, err = pi.Parse(f, thread, j.state)
 		if err == nil && kind == transcript.Subagent {
 			agent = piAgentMeta(j.agentType, res.FirstPrompt)
+			// Tie this run back to the parent transcript's subagent toolResult
+			// via its pi-subagents run directory UUID (ToolUseID stays out of
+			// workflow RunID aggregation).
+			agent.ToolUseID = piRunDirID(j.file.Path)
 			// The run's header names its parent's file; that is the subagent
 			// link, not a session it continues.
 			res.ContinuedIn = nil
+			// Subagent runs do not contribute branch rows to the parent session.
+			res.Branches = nil
+			res.Leaves = 0
 		}
 	case account.Cursor:
 		side := cursorcli.Side{Cwd: j.cwd, Title: j.title, Created: j.started, Updated: j.ended}

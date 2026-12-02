@@ -35,7 +35,7 @@ func (v *viewer) selectedCalls() []*conv.Call {
 
 // stepTool moves the tool inspector. d is -1, 0 or 1.
 func (v *viewer) stepTool(s *screen, d int) {
-	if s.role != turnsRole {
+	if !v.onTurn(s) {
 		return
 	}
 	v.toolFor(itemKey(s, s.list.selected()))
