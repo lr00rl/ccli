@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strconv"
 
 	"golang.org/x/term"
 
@@ -66,5 +67,20 @@ func cmdView(ctx context.Context, a *app, args []string) error {
 		a.refreshCursorFor(ctx, nil, scope.Tools)
 	}
 	svc.CacheSessions()
-	return tui.Run(ctx, svc, ref, scope, tui.Options{Tools: *tools || a.verbose, Branch: *branch})
+	savedSplit := 0
+	if raw, err := a.st.Meta("tui.split"); err == nil && raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil {
+			savedSplit = n
+		}
+	}
+	return tui.Run(ctx, svc, ref, scope, tui.Options{
+		Tools:  *tools || a.verbose,
+		Branch: *branch,
+		Split:  savedSplit,
+		SaveSplit: func(pct int) {
+			if err := a.st.SetMeta("tui.split", strconv.Itoa(pct)); err != nil {
+				a.logf(2, "save tui.split: %v", err)
+			}
+		},
+	})
 }

@@ -110,6 +110,12 @@ type viewer struct {
 	showHidden bool          // the sessions screen lists only hidden sessions
 	confirm    *confirmation // a question in the footer, answered by the next key
 	edit       *editLine     // a line typed in the footer, such as a new title
+
+	splitPct     int       // user-adjusted left-pane percentage (0 = adaptive default, 20..80)
+	splitChanged bool      // true once the user moved or reset the divider
+	dragging     bool      // true while dragging the vertical split divider
+	dragMoved    bool      // true once MouseMotionMsg moved the divider in this drag
+	lastDivClick time.Time // double-click on the divider resets to default
 }
 
 type previewMsg struct {
@@ -123,12 +129,22 @@ type previewMsg struct {
 // maxRendered bounds the cache of rendered previews.
 const maxRendered = 64
 
+const (
+	minListWidth    = 28
+	minPreviewWidth = 36
+	minSplitPct     = 20
+	maxSplitPct     = 80
+	splitStepPct    = 5
+)
+
 type statusMsg string
 
 // Options is how the browser opens.
 type Options struct {
-	Tools  bool   // a turn opens on its tool calls
-	Branch string // Pi session branch to open (empty = active branch)
+	Tools     bool      // a turn opens on its tool calls
+	Branch    string    // Pi session branch to open (empty = active branch)
+	Split     int       // initial left-pane percentage (0 = adaptive default, 20..80)
+	SaveSplit func(int) // optional callback invoked on exit when the user resized the split
 }
 
 // Run starts the browser at the sessions list, or at a session's turns when
@@ -137,6 +153,9 @@ type Options struct {
 // pick a branch immediately (pressing Enter opens that branch's turns).
 func Run(ctx context.Context, src Source, ref string, scope query.Filter, opt Options) error {
 	v := &viewer{ctx: ctx, src: src, loc: time.Local, rendered: map[string]string{}, scope: scope, opt: render.LogOptions{Tools: opt.Tools}}
+	if opt.Split >= minSplitPct && opt.Split <= maxSplitPct {
+		v.splitPct = opt.Split
+	}
 	var first *screen
 	var err error
 	if ref != "" {
@@ -149,6 +168,9 @@ func Run(ctx context.Context, src Source, ref string, scope query.Filter, opt Op
 	}
 	v.stack = []*screen{first}
 	_, err = tea.NewProgram(v, tea.WithContext(ctx)).Run()
+	if v.splitChanged && opt.SaveSplit != nil {
+		opt.SaveSplit(v.splitPct)
+	}
 	if errors.Is(err, tea.ErrProgramKilled) && ctx.Err() != nil {
 		return nil
 	}
@@ -159,14 +181,62 @@ func (v *viewer) cur() *screen { return v.stack[len(v.stack)-1] }
 
 func (v *viewer) wide() bool { return v.w >= 100 }
 
-// listWidth is the left pane's width in a wide layout for screen s. Branch
-// trees with inline turns use a balanced 45/55 split so both tree rows and
-// turn previews stay comfortable.
-func (v *viewer) listWidth(s *screen) int {
-	if s != nil && s.role == branchesRole {
-		return min(max(v.w*9/20, 48), 76)
+func (v *viewer) hasSplit(s *screen) bool {
+	return s != nil && v.wide() && !s.full && s.list.previews()
+}
+
+func (v *viewer) stopDrag() { v.dragging, v.dragMoved = false, false }
+
+func (v *viewer) clampListWidth(lw int) int {
+	hi := v.w - 3 - minPreviewWidth
+	if hi < minListWidth {
+		return max(1, v.w/2)
 	}
-	return min(max(v.w*2/5, 44), 80)
+	return min(max(lw, minListWidth), hi)
+}
+
+// listWidth is the left pane's width in a wide layout for screen s.
+// Without a user override, it scales proportionally with the terminal width
+// (44% for lists, 48% for branch trees) up to a generous ceiling so wide
+// screens do not cram titles on the left while leaving the preview empty.
+func (v *viewer) listWidth(s *screen) int {
+	if v.splitPct > 0 {
+		return v.clampListWidth(v.w * v.splitPct / 100)
+	}
+	if s != nil && s.role == branchesRole {
+		return v.clampListWidth(min(max(v.w*48/100, 48), 120))
+	}
+	return v.clampListWidth(min(max(v.w*44/100, 44), 116))
+}
+
+func (v *viewer) adjustSplit(delta int) tea.Cmd {
+	v.stopDrag()
+	s := v.cur()
+	if !v.hasSplit(s) {
+		return nil
+	}
+	curLW := v.listWidth(s)
+	curPct := (curLW*100 + v.w/2) / v.w
+	wantPct := min(max(curPct+delta, minSplitPct), maxSplitPct)
+	nextLW := v.clampListWidth(v.w * wantPct / 100)
+	v.splitPct = min(max((nextLW*100+v.w/2)/v.w, minSplitPct), maxSplitPct)
+	v.splitChanged = true
+	v.resize()
+	v.status = fmt.Sprintf("split %d%% / %d%%  (< > resize · = reset)", v.splitPct, 100-v.splitPct)
+	return v.sync()
+}
+
+func (v *viewer) resetSplit() tea.Cmd {
+	v.stopDrag()
+	s := v.cur()
+	if !v.hasSplit(s) {
+		return nil
+	}
+	v.splitPct = 0
+	v.splitChanged = true
+	v.resize()
+	v.status = "split reset to default"
+	return v.sync()
 }
 
 // onTurn reports whether s's currently selected row previews a single turn
@@ -291,6 +361,7 @@ func (v *viewer) push(s *screen) tea.Cmd {
 func (v *viewer) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
+		v.stopDrag()
 		v.w, v.h = msg.Width, msg.Height
 		v.resize()
 		return v, v.sync()
@@ -343,10 +414,16 @@ func (v *viewer) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case sessionsLoaded:
 		return v, v.applySessions(msg)
 	case tea.MouseWheelMsg:
+		v.stopDrag()
 		return v, v.wheel(msg.Mouse())
 	case tea.MouseClickMsg:
 		return v, v.click(msg.Mouse())
+	case tea.MouseMotionMsg:
+		return v, v.dragSplit(msg.Mouse())
+	case tea.MouseReleaseMsg:
+		return v, v.endDrag()
 	case tea.KeyPressMsg:
+		v.stopDrag()
 		return v, v.key(msg)
 	}
 	return v, nil
@@ -623,6 +700,12 @@ func (v *viewer) key(msg tea.KeyPressMsg) tea.Cmd {
 		s.vp.ScrollDown(3)
 	case "K":
 		s.vp.ScrollUp(3)
+	case "<":
+		return v.adjustSplit(-splitStepPct)
+	case ">":
+		return v.adjustSplit(splitStepPct)
+	case "=":
+		return v.resetSplit()
 	}
 	return v.sync()
 }
@@ -686,16 +769,36 @@ func (v *viewer) wheel(m tea.Mouse) tea.Cmd {
 func (v *viewer) click(m tea.Mouse) tea.Cmd {
 	s := v.cur()
 	if v.help {
+		v.stopDrag()
 		v.help = false
 		return nil
 	}
 	s.pending = -1
-	if v.filter || v.edit != nil || m.Button != tea.MouseLeft || s.full || m.Y < 1 || m.Y > v.bodyHeight() {
+	if v.filter || v.edit != nil || v.confirm != nil || m.Button != tea.MouseLeft || s.full || m.Y < 1 || m.Y > v.bodyHeight() {
+		v.stopDrag()
 		return nil
 	}
-	if v.wide() && m.X > v.listWidth(s) {
-		s.focus = true
-		return nil
+	if v.hasSplit(s) {
+		lw := v.listWidth(s)
+		if m.X == lw || m.X == lw+1 {
+			now := time.Now()
+			if !v.lastDivClick.IsZero() && now.Sub(v.lastDivClick) <= 350*time.Millisecond {
+				v.lastDivClick = time.Time{}
+				return v.resetSplit()
+			}
+			v.lastDivClick = now
+			v.dragging = true
+			v.dragMoved = false
+			return nil
+		}
+		v.stopDrag()
+		v.lastDivClick = time.Time{}
+		if m.X > lw+1 {
+			s.focus = true
+			return nil
+		}
+	} else {
+		v.stopDrag()
 	}
 	row := s.list.offset + m.Y - 1
 	if row < len(s.list.shown) && !s.list.isHeader(row) {
@@ -710,6 +813,40 @@ func (v *viewer) click(m tea.Mouse) tea.Cmd {
 		}
 	}
 	return v.sync()
+}
+
+func (v *viewer) dragSplit(m tea.Mouse) tea.Cmd {
+	if !v.dragging {
+		return nil
+	}
+	if m.Button == tea.MouseNone || !v.hasSplit(v.cur()) {
+		return v.endDrag()
+	}
+	targetLW := v.clampListWidth(m.X)
+	pct := min(max((targetLW*100+v.w/2)/v.w, minSplitPct), maxSplitPct)
+	v.splitPct = pct
+	v.splitChanged = true
+	v.dragMoved = true
+	// Update viewport bounds live without re-rendering markdown on every cell;
+	// endDrag runs sync() once on release for a sharp final re-wrap.
+	v.resize()
+	v.status = fmt.Sprintf("split %d%% / %d%%", pct, 100-pct)
+	return nil
+}
+
+func (v *viewer) endDrag() tea.Cmd {
+	if !v.dragging {
+		return nil
+	}
+	moved := v.dragMoved
+	v.stopDrag()
+	if moved {
+		v.lastDivClick = time.Time{}
+		v.resize()
+		v.status = fmt.Sprintf("split %d%% / %d%%  (= resets)", v.splitPct, 100-v.splitPct)
+		return v.sync()
+	}
+	return nil
 }
 
 // copyText puts text on the clipboard: through pbcopy, wl-copy or xclip
@@ -759,7 +896,9 @@ func (v *viewer) View() tea.View {
 		left := s.list.view(lw, body, !s.focus)
 		right := strings.Split(s.vp.View(), "\n")
 		sep := dim("│")
-		if s.focus {
+		if v.dragging {
+			sep = accent("┃")
+		} else if s.focus {
 			sep = accent("│")
 		}
 		for i := 0; i < body; i++ {
@@ -938,7 +1077,8 @@ func (v *viewer) helpLines(n int) []string {
 		"  pgup pgdn      a page; g G the top and bottom; J K scroll the preview from the list",
 		"  enter          open: a session's turns, a workflow run's agents; on a turn, focus its preview",
 		"  tab → l        focus the preview; esc ← h goes back a level",
-		"  mouse          the wheel scrolls the pane under the pointer; a click selects a row",
+		"  < > =          move the split divider left or right, or reset to default (saved)",
+		"  mouse          wheel scrolls the pane under the pointer; click selects; drag │ resizes",
 		"",
 		bold("  Sessions"),
 		"  m              mark the session, to hide several at once (/ then m to pick from a filter)",

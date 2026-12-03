@@ -202,8 +202,10 @@ list, `m` marks sessions and `x` hides the marked ones (or the selected one)
 after asking; `H` lists hidden sessions, where `u` brings them back; `#`
 tags the selected session in a line at the bottom; `b` / `B` opens the branch
 explorer on any multi-branch Pi session (and `ccli view <id>` opens it
-automatically when the session has branches). The mouse wheel scrolls the pane
-under the pointer; `?` lists every key.
+automatically when the session has branches). Drag the `│` divider or press
+`<` / `>` (`=` resets) to adjust the split ratio; the chosen ratio is saved
+across runs. The mouse wheel scrolls the pane under the pointer; `?` lists
+every key.
 
 ### Pi session branches
 

@@ -571,3 +571,104 @@ func TestFooterOffersOnlyKeysThatApply(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitResizeKeyboardAndMouse(t *testing.T) {
+	s := newScreen("test", sessionsRole)
+	s.list.set([]item{textItem("alpha")})
+	v := newTestViewer(s)
+	v.w, v.h = 220, 30
+	v.resize()
+	run(v, v.sync())
+
+	// On a 220-col terminal, default split scales past the old 80-col ceiling.
+	defLW := v.listWidth(s)
+	if defLW <= 80 || defLW >= 120 {
+		t.Fatalf("default listWidth at 220 cols = %d, want in (80, 120)", defLW)
+	}
+
+	// ">" widens left pane and re-wraps preview; "<" narrows it; "=" resets.
+	run(v, v.key(key(">")))
+	wider := v.listWidth(s)
+	if wider <= defLW || !v.splitChanged {
+		t.Fatalf("after >: lw=%d (was %d), splitChanged=%v", wider, defLW, v.splitChanged)
+	}
+	if s.vp.Width() != v.previewWidth(s) {
+		t.Fatalf("viewport width %d != previewWidth %d", s.vp.Width(), v.previewWidth(s))
+	}
+	run(v, v.key(key("<")))
+	if got := v.listWidth(s); got >= wider {
+		t.Fatalf("after <: lw=%d, want < %d", got, wider)
+	}
+	run(v, v.key(key("=")))
+	if v.splitPct != 0 || v.listWidth(s) != defLW {
+		t.Fatalf("after =: splitPct=%d lw=%d, want 0 / %d", v.splitPct, v.listWidth(s), defLW)
+	}
+
+	// Clamping at a narrow 100-col split leaves zero dead keypresses when reversing.
+	v.w = 100
+	v.resize()
+	for range 20 {
+		run(v, v.key(key(">")))
+	}
+	maxLW := v.listWidth(s)
+	if maxLW != 100-3-minPreviewWidth {
+		t.Fatalf("max listWidth at 100 cols = %d, want %d", maxLW, 100-3-minPreviewWidth)
+	}
+	run(v, v.key(key("<")))
+	if got := v.listWidth(s); got >= maxLW {
+		t.Fatalf("first < from max bound should move immediately, got %d (max %d)", got, maxLW)
+	}
+
+	// Mouse drag on the divider moves live and re-renders cleanly on release.
+	v.w = 200
+	v.splitPct = 0
+	v.resize()
+	divX := v.listWidth(s)
+	v.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: divX, Y: 5})
+	if !v.dragging {
+		t.Fatal("clicking the divider should start drag")
+	}
+	if !strings.Contains(v.View().Content, "┃") {
+		t.Fatal("dragging divider should highlight with ┃")
+	}
+	v.Update(tea.MouseMotionMsg{Button: tea.MouseLeft, X: 130, Y: 5})
+	if got := v.listWidth(s); got < 128 || got > 132 {
+		t.Fatalf("during drag to X=130: listWidth = %d, want ~130", got)
+	}
+	_, cmd := v.Update(tea.MouseReleaseMsg{Button: tea.MouseLeft, X: 130, Y: 5})
+	run(v, cmd)
+	if v.dragging {
+		t.Fatal("release should end drag")
+	}
+	if v.splitPct != 65 {
+		t.Fatalf("after drag to 130/200: splitPct = %d, want 65", v.splitPct)
+	}
+
+	// Double-clicking the divider resets to default (even without an intermediate Release, e.g. X10 mouse).
+	divX = v.listWidth(s)
+	v.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: divX, Y: 5})
+	v.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: divX, Y: 5})
+	if v.splitPct != 0 || v.dragging {
+		t.Fatalf("double-clicking divider should reset and clear drag: splitPct=%d dragging=%v", v.splitPct, v.dragging)
+	}
+
+	// Clicking elsewhere or resizing aborts an in-flight drag without leaking dragging=true.
+	divX = v.listWidth(s)
+	v.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: divX, Y: 5})
+	v.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: 2, Y: 1})
+	if v.dragging {
+		t.Fatal("clicking outside divider should clear dragging")
+	}
+	v.Update(tea.MouseClickMsg{Button: tea.MouseLeft, X: divX, Y: 5})
+	v.Update(tea.WindowSizeMsg{Width: 180, Height: 30})
+	if v.dragging {
+		t.Fatal("WindowSizeMsg should clear dragging")
+	}
+	// On a narrow terminal (<100 cols), < > = are silent no-ops.
+	v.w = 80
+	v.status = ""
+	v.key(key(">"))
+	if v.status != "" {
+		t.Fatalf("narrow terminal > should stay silent, got status %q", v.status)
+	}
+}
