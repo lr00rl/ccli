@@ -9,9 +9,14 @@ import (
 	"strings"
 
 	"github.com/lr00rl/ccli/internal/account"
+	"github.com/lr00rl/ccli/internal/agy"
+	"github.com/lr00rl/ccli/internal/cline"
+	"github.com/lr00rl/ccli/internal/devin"
 	"github.com/lr00rl/ccli/internal/droid"
+	"github.com/lr00rl/ccli/internal/dsh"
 	"github.com/lr00rl/ccli/internal/gemini"
 	"github.com/lr00rl/ccli/internal/grok"
+	"github.com/lr00rl/ccli/internal/hermes"
 	"github.com/lr00rl/ccli/internal/kimi"
 	"github.com/lr00rl/ccli/internal/opencode"
 	"github.com/lr00rl/ccli/internal/pi"
@@ -309,7 +314,7 @@ func scanOpenCode(a account.Account) ([]discovered, error) {
 			stamp = 1
 		}
 		found = append(found, discovered{
-			tool:    account.OpenCode,
+			tool:    a.Kind(),
 			cwd:     h.Cwd,
 			title:   h.Title,
 			started: h.Created,
@@ -427,6 +432,302 @@ func scanDroid(a account.Account) ([]discovered, error) {
 			cwd:   h.Cwd,
 			title: h.Title,
 			file:  sf,
+		})
+	}
+	return found, nil
+}
+
+// scanCline discovers Cline CLI v3 sessions under <dir>/<id>/*.messages.json.
+func scanCline(a account.Account) ([]discovered, error) {
+	paths, _ := filepath.Glob(filepath.Join(a.Dir, "*", "*.messages.json"))
+	var found []discovered
+	for _, p := range paths {
+		st, err := os.Stat(p)
+		if err != nil || !st.Mode().IsRegular() {
+			continue
+		}
+		dir := filepath.Dir(p)
+		id := filepath.Base(dir)
+		base := filepath.Base(p)
+		kind, agentID := "main", ""
+		if base != id+".messages.json" {
+			kind = "subagent"
+			agentID = strings.TrimSuffix(base, ".messages.json")
+		}
+		sf := storeFile(a, p, id, kind, agentID, st)
+		m, ok := cline.ReadManifest(dir, id)
+		if kind == "main" {
+			if mst, err := os.Stat(filepath.Join(dir, id+".json")); err == nil && mst.Mode().IsRegular() {
+				sf.Size += mst.Size()
+				sf.MTime = max(sf.MTime, mst.ModTime().UnixMilli())
+			}
+		}
+		sf.ProjectKey = m.Cwd
+		title := ""
+		if ok {
+			title = strings.TrimSpace(m.Metadata.Title)
+		}
+		found = append(found, discovered{
+			tool:  account.Cline,
+			cwd:   m.Cwd,
+			title: title,
+			file:  sf,
+		})
+	}
+	return found, nil
+}
+
+// scanWorkBuddy discovers WorkBuddy / WorkBuddy AI / CodeBuddy Code transcripts
+// under <dir>/projects/.../<id>.jsonl and subagents under <id>/subagents/*.jsonl.
+func scanWorkBuddy(a account.Account) ([]discovered, error) {
+	root := filepath.Join(a.Dir, "projects")
+	var found []discovered
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if d == nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			return nil
+		}
+		if d.IsDir() || !d.Type().IsRegular() || !strings.HasSuffix(d.Name(), ".jsonl") {
+			return nil
+		}
+		st, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		id := strings.TrimSuffix(d.Name(), ".jsonl")
+		kind, session, agent := "main", id, ""
+		dir := filepath.Dir(path)
+		if filepath.Base(dir) == "subagents" {
+			kind, session, agent = "subagent", filepath.Base(filepath.Dir(dir)), id
+		}
+		sf := storeFile(a, path, session, kind, agent, st)
+		if mst, err := os.Stat(strings.TrimSuffix(path, ".jsonl") + ".meta.json"); err == nil && mst.Mode().IsRegular() {
+			sf.Size += mst.Size()
+			sf.MTime = max(sf.MTime, mst.ModTime().UnixMilli())
+		}
+		found = append(found, discovered{
+			tool: a.Kind(),
+			file: sf,
+		})
+		return nil
+	})
+	return found, err
+}
+
+// scanAgy discovers Antigravity CLI conversations under
+// <dir>/brain/<id>/.system_generated/logs/transcript_full.jsonl with metadata
+// and subagent parent linkage from conversation_summaries.db.
+func scanAgy(a account.Account) ([]discovered, error) {
+	summaries := agy.ReadSummaries(a.Dir)
+	matches, _ := filepath.Glob(filepath.Join(a.Dir, "brain", "*", ".system_generated", "logs", "transcript_full.jsonl"))
+	listed := map[string]bool{}
+	for _, p := range matches {
+		id := filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(p))))
+		listed[id] = true
+	}
+	resolveRoot := func(id string) (root, parent string) {
+		p := summaries[id].Parent
+		if p == "" || !listed[p] {
+			return id, ""
+		}
+		cur := id
+		for i := 0; i < 64; i++ {
+			up := summaries[cur].Parent
+			if up == "" || !listed[up] || up == id {
+				break
+			}
+			cur = up
+		}
+		return cur, p
+	}
+	var found []discovered
+	for _, p := range matches {
+		st, err := os.Stat(p)
+		if err != nil || !st.Mode().IsRegular() {
+			continue
+		}
+		id := filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(p))))
+		sum := summaries[id]
+		rootID, parentID := resolveRoot(id)
+		kind, session, agent := "main", id, ""
+		if rootID != id {
+			kind, session, agent = "subagent", rootID, id
+		}
+		sf := storeFile(a, p, session, kind, agent, st)
+		sf.ProjectKey = sum.Cwd
+		sf.HeadHash = fmt.Sprintf("%s:%d:%s", sum.Title, sum.LastMS, parentID)
+		title := sum.Title
+		if title == "" {
+			title = sum.Preview
+		}
+		found = append(found, discovered{
+			tool:        account.Agy,
+			cwd:         sum.Cwd,
+			title:       title,
+			agentType:   sum.Kind,
+			parentAgent: parentID,
+			file:        sf,
+		})
+	}
+	return found, nil
+}
+
+// scanDevin discovers Devin CLI sessions from sessions.db and/or sessions/*/log.jsonl.
+func scanDevin(a account.Account) ([]discovered, error) {
+	heads, err := devin.List(a.Dir)
+	if err != nil {
+		return nil, err
+	}
+	var found []discovered
+	for _, h := range heads {
+		stamp := h.LastMS
+		if stamp == 0 {
+			stamp = 1
+		}
+		found = append(found, discovered{
+			tool:  account.Devin,
+			cwd:   h.Cwd,
+			title: h.Title,
+			ended: h.LastMS,
+			file: store.File{
+				Path:       h.Path,
+				Account:    a.Name,
+				SessionID:  h.ID,
+				ProjectKey: h.Cwd,
+				Kind:       "main",
+				Size:       h.Size,
+				MTime:      stamp,
+				HeadHash:   h.HeadHash,
+			},
+		})
+	}
+	return found, nil
+}
+
+// scanHermes discovers Hermes Agent sessions from <dir>/state.db.
+func scanHermes(a account.Account) ([]discovered, error) {
+	heads, err := hermes.List(a.Dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var found []discovered
+	for _, h := range heads {
+		stamp := h.Last
+		if stamp == 0 {
+			stamp = h.Started
+		}
+		if stamp == 0 {
+			stamp = 1
+		}
+		found = append(found, discovered{
+			tool:    account.Hermes,
+			cwd:     h.Cwd,
+			title:   h.Title,
+			started: h.Started,
+			ended:   h.Last,
+			file: store.File{
+				Path:       h.Path,
+				Account:    a.Name,
+				SessionID:  h.ID,
+				ProjectKey: h.Cwd,
+				Kind:       "main",
+				Size:       h.MsgCount,
+				MTime:      stamp,
+				Born:       h.Started,
+				HeadHash:   h.HeadHash,
+			},
+		})
+	}
+	return found, nil
+}
+
+// scanDsh discovers DeepSeek Harness plain JSONL sessions under
+// <dir>/sessions/<project>/<id>/session[.vN].jsonl.
+func scanDsh(a account.Account) ([]discovered, error) {
+	dirs, _ := filepath.Glob(filepath.Join(a.Dir, "sessions", "*", "*"))
+	type item struct {
+		path string
+		st   fs.FileInfo
+		h    dsh.Header
+	}
+	var items []item
+	parentOf := map[string]string{}
+	for _, d := range dirs {
+		p, ok := dsh.PickLatestFile(d)
+		if !ok {
+			continue
+		}
+		st, err := os.Stat(p)
+		if err != nil || !st.Mode().IsRegular() {
+			continue
+		}
+		h, ok := dsh.ReadHeader(p)
+		if !ok {
+			continue
+		}
+		if h.DelegationDepth > 0 && h.ParentSession != "" {
+			parentOf[h.ID] = h.ParentSession
+		}
+		items = append(items, item{path: p, st: st, h: h})
+	}
+	var found []discovered
+	for _, it := range items {
+		root := it.h.ID
+		for i := 0; i < 64 && parentOf[root] != ""; i++ {
+			root = parentOf[root]
+		}
+		kind, session, agent := "main", root, ""
+		if root != it.h.ID {
+			kind, session, agent = "subagent", root, it.h.ID
+		}
+		sf := storeFile(a, it.path, session, kind, agent, it.st)
+		sf.ProjectKey = it.h.Cwd
+		found = append(found, discovered{
+			tool:        account.Dsh,
+			cwd:         it.h.Cwd,
+			started:     it.h.CreatedAt,
+			parentAgent: parentOf[it.h.ID],
+			file:        sf,
+		})
+	}
+	return found, nil
+}
+
+// scanStepCode discovers Step Code (Pi fork) sessions under <dir>/sessions/*/*.jsonl.
+// Child sessions (subagent-*, workflow-*) whose header names parentSessionId
+// attach as subagents of the lead session.
+func scanStepCode(a account.Account) ([]discovered, error) {
+	paths, _ := filepath.Glob(filepath.Join(a.Dir, "sessions", "*", "*.jsonl"))
+	if flat := strings.TrimSpace(os.Getenv("STEP_CODING_AGENT_SESSION_DIR")); filepath.IsAbs(flat) {
+		more, _ := filepath.Glob(filepath.Join(flat, "*.jsonl"))
+		paths = append(paths, more...)
+	}
+	var found []discovered
+	for _, p := range paths {
+		st, err := os.Stat(p)
+		if err != nil || !st.Mode().IsRegular() {
+			continue
+		}
+		h, ok := pi.ReadHeader(p)
+		if !ok {
+			continue
+		}
+		kind, session, agent := "main", h.ID, ""
+		if (strings.HasPrefix(h.ID, "subagent-") || strings.HasPrefix(h.ID, "workflow-")) && h.ParentSessionID != "" {
+			kind, session, agent = "subagent", h.ParentSessionID, h.ID
+		}
+		sf := storeFile(a, p, session, kind, agent, st)
+		sf.ProjectKey = h.Cwd
+		found = append(found, discovered{
+			tool:      account.StepCode,
+			cwd:       h.Cwd,
+			agentType: "subagent",
+			file:      sf,
 		})
 	}
 	return found, nil

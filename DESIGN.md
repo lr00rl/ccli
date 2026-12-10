@@ -1,19 +1,14 @@
 # ccli design
 
-`ccli` reports on Claude Code, Codex, Pi, Cursor (CLI & IDE), Grok Build,
-Gemini CLI, Kimi Code, OpenCode, oh-my-pi (`omp`), and Factory Droid sessions
-across local accounts, and moves Claude Code sessions between accounts. An
-account is one agent home: `~/.claude` / `~/.claude-*` (`CLAUDE_CONFIG_DIR`),
-`~/.codex` / `~/.codex-*` (`CODEX_HOME`), `~/.pi/agent` (`PI_CODING_AGENT_DIR`),
-`~/.cursor`, the Cursor IDE user dir, `~/.grok` / `~/.grok-*` (`GROK_HOME`),
-`~/.gemini` (`GEMINI_CLI_HOME`), `~/.kimi` / `~/.kimi-*` (`KIMI_SHARE_DIR`),
-`$XDG_DATA_HOME/opencode`, `~/.omp/agent` / `~/.omp/profiles/*/agent`, or
-`~/.factory` (`FACTORY_HOME_OVERRIDE`). Each tool has a `CCLI_*_DIRS` override
-env var (`CCLI_CONFIG_DIRS`, `CCLI_CODEX_DIRS`, `CCLI_PI_DIRS`,
-`CCLI_CURSOR_DIRS`, `CCLI_CURSOR_IDE_DIRS`, `CCLI_GROK_DIRS`,
-`CCLI_GEMINI_DIRS`, `CCLI_KIMI_DIRS`, `CCLI_OPENCODE_DIRS`, `CCLI_OMP_DIRS`,
-`CCLI_DROID_DIRS`). Cursor CLI transcripts and IDE composers stay in different
-accounts even when an id appears in both.
+`ccli` reports on 21 local coding-agent session platforms across accounts:
+Claude Code, Codex, Pi, Cursor (CLI & IDE), Grok Build, Gemini CLI, Kimi Code,
+OpenCode, oh-my-pi (`omp`), Factory Droid, Cline CLI, Qoder CLI, WorkBuddy /
+WorkBuddy AI, CodeBuddy Code, Antigravity CLI (`agy`), Devin CLI, Hermes Agent,
+DeepSeek Harness (`dsh`), ZCode, and Step Code, and moves Claude Code sessions
+between accounts. Each tool discovers its standard home/env locations and
+exposes a `CCLI_*_DIRS` override env var (listed in `account.AllTools()`).
+Cursor CLI transcripts and IDE composers stay in different accounts even when
+an id appears in both.
 
 ## Boundaries
 
@@ -356,6 +351,42 @@ them. Tool filtering (`--tool`) resolves canonical ids and common aliases via
   `forkedAtMessageId` and `callingSessionId` subagents) plus companion
   `<id>.settings.json` for model and session token totals. `resume` runs
   `droid --resume <id>`.
+- **Cline CLI (`cline`)**: reads `~/.cline/data/sessions/<id>/<id>.messages.json`
+  and `<id>.json` manifest (plus `<agent>.messages.json` subagents), honoring
+  `metadata.fork.forkedAt` to avoid double-counting forked prefixes. `resume`
+  runs `cline --id <id>`.
+- **Qoder CLI (`qoder`)**: discovers `~/.qoder` and `~/.qoder-cn` and reuses
+  the Claude Code JSONL scanner/parser (`projects/<key>/<id>.jsonl` and
+  subagents). `resume` runs `qodercli --resume <id>` (or `qoderclicn`).
+- **WorkBuddy / WorkBuddy AI (`workbuddy`) & CodeBuddy Code (`codebuddy`)**:
+  reads OpenAI Agents SDK JSONL under `<dir>/projects/.../<id>.jsonl`
+  (`message`, `reasoning`, `function_call`, `function_call_result`,
+  `providerData.usage` deduplicated by `providerData.messageId`), deduplicating
+  symlinked `~/.codebuddy` → `~/.workbuddy` folders so sessions are never
+  counted twice. `codebuddy` resumes with `codebuddy --resume <id>`.
+- **Antigravity CLI (`agy`)**: reads
+  `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`
+  with titles, workspace paths, and subagent parent folding from
+  `conversation_summaries.db` (via `sqlitero`). `resume` runs
+  `agy --conversation <id>`.
+- **Devin CLI (`devin`)**: reads `$XDG_DATA_HOME/devin/cli/sessions.db` (via
+  `sqlitero`) and/or `sessions/<id>/log.jsonl` + `meta.json`, deduplicating
+  repeated `message_id` and `request_id` nodes. `resume` runs
+  `devin --resume <id>`.
+- **Hermes Agent (`hermes`)**: reads `~/.hermes/state.db` and profile stores
+  `~/.hermes/profiles/*/state.db` (via `sqlitero`), supporting `\x00json:`
+  encoded message parts and reconciling `session_model_usage` with `sessions`
+  residuals. `resume` runs `hermes --resume <id>`.
+- **DeepSeek Harness (`dsh`)**: reads plain JSONL
+  `~/.dsh/sessions/<proj>/<id>/session[.vN].jsonl`, respecting `delegationDepth`
+  subagent chains and fork seed boundaries (`seedLength` / `session/end-seed`).
+- **ZCode (`zcode`)**: reads `~/.zcode/cli/db/db.sqlite` through the OpenCode
+  SQLite reader (filtering non-`real_user` runtime rows and `forkOrigin`
+  copies).
+- **Step Code (`stepcode`)**: reads `~/.stepcode/agent/sessions/*/*.jsonl`
+  through the Pi tree parser (including `tree` and `--branch`), attaching
+  `subagent-*` and `workflow-*` children via `parentSessionId`. `resume` runs
+  `step --session <id>`.
 
 ## Relationships
 

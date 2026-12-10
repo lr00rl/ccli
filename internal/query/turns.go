@@ -11,16 +11,22 @@ import (
 	"time"
 
 	"github.com/lr00rl/ccli/internal/account"
+	"github.com/lr00rl/ccli/internal/agy"
+	"github.com/lr00rl/ccli/internal/cline"
 	"github.com/lr00rl/ccli/internal/codex"
 	"github.com/lr00rl/ccli/internal/conv"
 	"github.com/lr00rl/ccli/internal/cursorcli"
 	"github.com/lr00rl/ccli/internal/cursoride"
+	"github.com/lr00rl/ccli/internal/devin"
 	"github.com/lr00rl/ccli/internal/droid"
+	"github.com/lr00rl/ccli/internal/dsh"
 	"github.com/lr00rl/ccli/internal/gemini"
 	"github.com/lr00rl/ccli/internal/grok"
+	"github.com/lr00rl/ccli/internal/hermes"
 	"github.com/lr00rl/ccli/internal/kimi"
 	"github.com/lr00rl/ccli/internal/opencode"
 	"github.com/lr00rl/ccli/internal/pi"
+	"github.com/lr00rl/ccli/internal/workbuddy"
 )
 
 // TurnRow is one turn of a session's main conversation: a prompt and the
@@ -809,7 +815,7 @@ func (r *turnReader) turn(from, to int64, seq int) (*conv.Turn, error) {
 	switch r.d.toolOf(r.acct) {
 	case account.Codex:
 		return codex.ReadTurn(r.path, from, to, seq)
-	case account.Pi, account.Omp:
+	case account.Pi, account.Omp, account.StepCode:
 		find = pi.FindTurn
 	case account.Cursor:
 		find = cursorcli.FindTurn
@@ -821,11 +827,23 @@ func (r *turnReader) turn(from, to int64, seq int) (*conv.Turn, error) {
 		find = gemini.FindTurn
 	case account.Kimi:
 		find = kimi.FindTurn
-	case account.OpenCode:
+	case account.OpenCode, account.ZCode:
 		find = opencode.FindTurn
 	case account.Droid:
 		find = droid.FindTurn
-	default:
+	case account.Cline:
+		find = cline.FindTurn
+	case account.WorkBuddy, account.CodeBuddy:
+		find = workbuddy.FindTurn
+	case account.Agy:
+		find = agy.FindTurn
+	case account.Devin:
+		find = devin.FindTurn
+	case account.Hermes:
+		find = hermes.FindTurn
+	case account.Dsh:
+		find = dsh.FindTurn
+	default: // Claude Code and Qoder (Claude-format JSONL)
 		return conv.ReadTurn(r.path, from, to, seq)
 	}
 	if !r.parsed {
@@ -847,7 +865,7 @@ func (d *DB) readAgent(acct, path string) ([]conv.Turn, error) {
 	switch d.toolOf(acct) {
 	case account.Codex:
 		return codex.ReadRange(path)
-	case account.Pi, account.Omp:
+	case account.Pi, account.Omp, account.StepCode:
 		return pi.ReadRange(path)
 	case account.Cursor:
 		return cursorcli.ReadRange(path)
@@ -859,11 +877,25 @@ func (d *DB) readAgent(acct, path string) ([]conv.Turn, error) {
 		return gemini.ReadRange(path)
 	case account.Kimi:
 		return kimi.ReadRange(path)
-	case account.OpenCode:
+	case account.OpenCode, account.ZCode:
 		return opencode.ReadRange(path)
 	case account.Droid:
 		return droid.ReadRange(path)
-	default:
+	case account.Cline:
+		return cline.ReadRange(path)
+	case account.WorkBuddy:
+		return workbuddy.ReadRange(path, workbuddy.Speaker)
+	case account.CodeBuddy:
+		return workbuddy.ReadRange(path, "CodeBuddy")
+	case account.Agy:
+		return agy.ReadRange(path)
+	case account.Devin:
+		return devin.ReadRange(path)
+	case account.Hermes:
+		return hermes.ReadRange(path)
+	case account.Dsh:
+		return dsh.ReadRange(path)
+	default: // Claude Code and Qoder
 		return conv.ReadRange(path, 0, 0, 1, true)
 	}
 }

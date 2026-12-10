@@ -32,6 +32,8 @@ type SessionHeader struct {
 	// ParentSession is the path of the session file this one came from: a
 	// fork, or a subagent run's parent. Empty for a session started anew.
 	ParentSession string
+	// ParentSessionID is set by Step Code child sessions (subagent-*, workflow-*).
+	ParentSessionID string
 }
 
 // ReadHeader reads a session file's session header line. Pi writes it on line
@@ -48,13 +50,17 @@ func ReadHeader(path string) (SessionHeader, bool) {
 		line, err := br.ReadBytes('\n')
 		if len(line) > 0 {
 			var v struct {
-				Type          string `json:"type"`
-				ID            string `json:"id"`
-				Cwd           string `json:"cwd"`
-				ParentSession string `json:"parentSession"`
+				Type            string `json:"type"`
+				ID              string `json:"id"`
+				Cwd             string `json:"cwd"`
+				ParentSession   string `json:"parentSession"`
+				ParentSessionID string `json:"parentSessionId"`
+			}
+			if json.Unmarshal(bytes.TrimSpace(line), &v) == nil && v.Type == "session" && v.ID == "" {
+				continue
 			}
 			if json.Unmarshal(bytes.TrimSpace(line), &v) == nil && v.Type == "session" && v.ID != "" {
-				return SessionHeader{ID: v.ID, Cwd: v.Cwd, ParentSession: v.ParentSession}, true
+				return SessionHeader{ID: v.ID, Cwd: v.Cwd, ParentSession: v.ParentSession, ParentSessionID: v.ParentSessionID}, true
 			}
 		}
 		if err != nil {

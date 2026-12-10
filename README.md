@@ -1,30 +1,42 @@
 # ccli
 
-A terminal tool for every Claude Code, Codex, Pi, Cursor (CLI & IDE), Grok
-Build, Gemini CLI, Kimi Code, OpenCode, oh-my-pi (`omp`), and Factory Droid
-session on your machine, across all of your accounts. The Cursor CLI and the
-Cursor IDE are separate accounts: the same conversation is not merged across
-them. It shows what each session used and what that cost, turn by turn: every
-prompt you typed, what the model did with it, which subagents and workflow
-runs it started and what they cost. It also shows where your subscription
-limits stand, moves a Claude Code session from one account to another and
-back without mixing up whose usage is whose, and clears out sessions that
-hold nothing.
+A terminal tool for every local coding-agent session across 21 platforms and
+all of your accounts: Claude Code, Codex, Pi, Cursor (CLI & IDE), Grok Build,
+Gemini CLI, Kimi Code, OpenCode, oh-my-pi (`omp`), Factory Droid, Cline CLI,
+Qoder CLI, WorkBuddy / WorkBuddy AI, CodeBuddy Code, Antigravity CLI (`agy`),
+Devin CLI, Hermes Agent, DeepSeek Harness (`dsh`), ZCode, and Step Code.
+The Cursor CLI and the Cursor IDE are separate accounts: the same conversation
+is not merged across them. It shows what each session used and what that cost,
+turn by turn: every prompt you typed, what the model did with it, which
+subagents and workflow runs it started and what they cost. It also shows where
+your subscription limits stand, moves a Claude Code session from one account
+to another and back without mixing up whose usage is whose, and clears out
+sessions that hold nothing.
 
 ![ccli stats: totals, daily usage, projects, models, accounts, active hours, session shape and skills](docs/images/stats.png)
 
-An account is one agent home directory:
+An account is one agent home directory (every tool also has a `CCLI_*_DIRS` override env var):
 
-- **Claude Code**: `~/.claude` (`default`) or `~/.claude-<name>` (`<name>`), selected with `CLAUDE_CONFIG_DIR`
-- **Codex**: `~/.codex` (`codex`) or `~/.codex-<name>` (`CODEX_HOME`)
-- **Pi**: `~/.pi/agent` (`pi`, or `PI_CODING_AGENT_DIR`)
-- **Cursor CLI / IDE**: `~/.cursor` (`cursor`) and the Cursor IDE user directory (`cursor-ide`)
-- **Grok Build**: `~/.grok` / `~/.grok-*` (`grok`, or `GROK_HOME`; supports both `agent-host/sessions/` SQLite and legacy `sessions/*/updates.jsonl`)
-- **Gemini CLI**: `~/.gemini` (`gemini`, or `GEMINI_CLI_HOME`)
-- **Kimi Code / kimi-cli**: `~/.kimi` / `~/.kimi-*` (`kimi`, or `KIMI_SHARE_DIR`)
-- **OpenCode**: `$XDG_DATA_HOME/opencode` / `~/.local/share/opencode` (`opencode`, `opencode.db` v1/v2 or `storage/`)
-- **oh-my-pi**: `~/.omp/agent`, `~/.omp/profiles/*/agent`, or `$XDG_DATA_HOME/omp` (`omp`)
-- **Factory Droid**: `~/.factory` (`droid`, or `FACTORY_HOME_OVERRIDE`)
+- **Claude Code** (`claude`): `~/.claude` (`default`) or `~/.claude-<name>` (`CLAUDE_CONFIG_DIR`)
+- **Codex** (`codex`): `~/.codex` or `~/.codex-<name>` (`CODEX_HOME`)
+- **Pi** (`pi`): `~/.pi/agent` (`PI_CODING_AGENT_DIR`)
+- **Cursor CLI / IDE** (`cursor`, `cursor-ide`): `~/.cursor` and Cursor IDE user directory
+- **Grok Build** (`grok`): `~/.grok` / `~/.grok-*` (`GROK_HOME`; both `agent-host/sessions/` SQLite and legacy `sessions/*/updates.jsonl`)
+- **Gemini CLI** (`gemini`): `~/.gemini` (`GEMINI_CLI_HOME`; both JSON snapshots and append-only JSONL)
+- **Kimi Code / kimi-cli** (`kimi`): `~/.kimi` / `~/.kimi-*` (`KIMI_SHARE_DIR`; Python `kimi-cli` & TS Kimi Code)
+- **OpenCode** (`opencode`): `$XDG_DATA_HOME/opencode` / `~/.local/share/opencode` (`opencode.db` v1/v2 or `storage/`)
+- **oh-my-pi** (`omp`): `~/.omp/agent`, `~/.omp/profiles/*/agent`, or `$XDG_DATA_HOME/omp` (with `tree` & `--branch`)
+- **Factory Droid** (`droid`): `~/.factory` (`FACTORY_HOME_OVERRIDE`)
+- **Cline CLI** (`cline`): `~/.cline/data/sessions` (`CLINE_DIR` / `CLINE_DATA_DIR` / `CLINE_SESSION_DATA_DIR`)
+- **Qoder CLI** (`qoder`): `~/.qoder` and `~/.qoder-cn` (`QODER_CONFIG_DIR` / `QODERCN_CONFIG_DIR`)
+- **WorkBuddy / WorkBuddy AI** (`workbuddy`): `~/.workbuddy` and `~/.workbuddy-ai` (`WORKBUDDY_CONFIG_DIR`)
+- **CodeBuddy Code** (`codebuddy`): `~/.codebuddy` (`CODEBUDDY_CONFIG_DIR`)
+- **Antigravity CLI** (`agy`): `~/.gemini/antigravity-cli`
+- **Devin CLI** (`devin`): `$XDG_DATA_HOME/devin/cli` / `~/.local/share/devin/cli` (`DEVIN_SESSIONS_DIR`)
+- **Hermes Agent** (`hermes`): `~/.hermes` and `~/.hermes/profiles/*` (`HERMES_HOME`)
+- **DeepSeek Harness** (`dsh`): `~/.dsh` (`DSH_HOME`)
+- **ZCode** (`zcode`): `~/.zcode` (`cli/db/db.sqlite`)
+- **Step Code** (`stepcode`): `~/.stepcode/agent` (`STEP_CODING_AGENT_DIR`; with `tree` & `--branch`)
 
 If you keep a personal and a work login side by side, ccli sees both and
 keeps their usage apart.
@@ -102,7 +114,7 @@ ccli sessions                         # active in the last 30 days, newest first
 ccli sessions -a work --days 7 --sort cost -n 20
 ccli sessions --project checkout -q payment
 ccli sessions --dir . --days 0        # every session started in this folder or below
-ccli sessions --tool codex            # filter by tool: claude, codex, pi, cursor, cursor-ide, grok, gemini, kimi, opencode, omp, droid (aliases accepted)
+ccli sessions --tool codex            # filter by tool id or alias (claude, codex, pi, cursor, cursor-ide, grok, gemini, kimi, opencode, omp, droid, cline, qoder, workbuddy, codebuddy, agy, devin, hermes, dsh, zcode, stepcode)
 ```
 
 ![ccli sessions](docs/images/sessions.png)

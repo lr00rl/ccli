@@ -39,8 +39,13 @@ type SessionHead struct {
 
 var dbGate sync.Mutex
 
-// DBPath returns the path to opencode.db inside dir (respecting OPENCODE_DB).
+// DBPath returns the path to opencode.db inside dir (respecting OPENCODE_DB
+// for OpenCode; ZCode keeps its database at <dir>/cli/db/db.sqlite).
 func DBPath(dir string) string {
+	zdb := filepath.Join(dir, "cli", "db", "db.sqlite")
+	if st, err := os.Stat(zdb); err == nil && st.Mode().IsRegular() {
+		return zdb
+	}
 	if p := os.Getenv("OPENCODE_DB"); p != "" && p != ":memory:" {
 		if filepath.IsAbs(p) {
 			return p
@@ -331,11 +336,14 @@ func parseV2Messages(db *sql.DB, id string, res transcript.Result, view bool) (t
 }
 
 type v1Msg struct {
-	ID      string `json:"id"`
-	Role    string `json:"role"`
-	ModelID string `json:"modelID"`
-	Cost    float64 `json:"cost"`
-	Time    struct {
+	ID      string  `json:"id"`
+	Role    string  `json:"role"`
+	ModelID string  `json:"modelID"`
+	Model   struct {
+		ID string `json:"id"`
+	} `json:"model"`
+	Cost float64 `json:"cost"`
+	Time struct {
 		Created   int64 `json:"created"`
 		Completed int64 `json:"completed"`
 	} `json:"time"`
@@ -348,6 +356,14 @@ type v1Msg struct {
 			Write int64 `json:"write"`
 		} `json:"cache"`
 	} `json:"tokens"`
+	Semantics *struct {
+		Origin string `json:"origin"`
+	} `json:"semantics"`
+	Metadata *struct {
+		ForkOrigin *struct {
+			MessageID string `json:"messageId"`
+		} `json:"forkOrigin"`
+	} `json:"metadata"`
 }
 
 func parseV1DBMessages(db *sql.DB, id string, res transcript.Result, view bool) (transcript.Result, []conv.Turn, error) {
@@ -473,6 +489,10 @@ func buildV1(id string, msgs []v1Msg, partsByMsg map[string][][]byte, res transc
 		parts := partsByMsg[m.ID]
 		switch m.Role {
 		case "user":
+			// ZCode marks agent-injected user rows with semantics.origin != "real_user".
+			if m.Semantics != nil && m.Semantics.Origin != "" && m.Semantics.Origin != "real_user" {
+				continue
+			}
 			var tb strings.Builder
 			for _, p := range parts {
 				var pp struct {
@@ -493,7 +513,12 @@ func buildV1(id string, msgs []v1Msg, partsByMsg map[string][][]byte, res transc
 				addPrompt(&res, &turns, cur, int64(idx), ts, text, view)
 			}
 		case "assistant":
-			if m.Tokens != nil {
+			modelID := m.ModelID
+			if modelID == "" {
+				modelID = m.Model.ID
+			}
+			isCopied := m.Metadata != nil && m.Metadata.ForkOrigin != nil && m.Metadata.ForkOrigin.MessageID != "" && m.Metadata.ForkOrigin.MessageID != m.ID
+			if m.Tokens != nil && !isCopied {
 				u := transcript.Usage{
 					Input:     m.Tokens.Input,
 					Output:    m.Tokens.Output + m.Tokens.Reasoning,
@@ -504,7 +529,7 @@ func buildV1(id string, msgs []v1Msg, partsByMsg map[string][][]byte, res transc
 					resp := transcript.Response{
 						Key:   fmt.Sprintf("opencode:%s:%s", id, m.ID),
 						TS:    ts,
-						Model: m.ModelID,
+						Model: modelID,
 						Usage: u,
 						Turn:  cur,
 					}
@@ -516,7 +541,7 @@ func buildV1(id string, msgs []v1Msg, partsByMsg map[string][][]byte, res transc
 			}
 			t := ensureTurn(&turns, cur, int64(idx))
 			for _, partRaw := range parts {
-				handlePart(&res, t, "assistant", m.ModelID, ts, cur, partRaw, view)
+				handlePart(&res, t, "assistant", modelID, ts, cur, partRaw, view)
 			}
 		}
 	}

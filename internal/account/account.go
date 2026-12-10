@@ -33,6 +33,16 @@ const (
 	OpenCode  Tool = "opencode"   // OpenCode: ~/.local/share/opencode/opencode.db (v1/v2) or storage/
 	Omp       Tool = "omp"        // oh-my-pi: ~/.omp/agent/sessions/--<cwd>--/<time>_<id>.jsonl
 	Droid     Tool = "droid"      // Factory Droid: ~/.factory/sessions/<slug>/<id>.jsonl
+	Cline     Tool = "cline"      // Cline CLI: ~/.cline/data/sessions/<id>/<id>.messages.json
+	Qoder     Tool = "qoder"      // Qoder CLI: ~/.qoder/projects/<key>/<id>.jsonl (and ~/.qoder-cn)
+	WorkBuddy Tool = "workbuddy"  // WorkBuddy / WorkBuddy AI: ~/.workbuddy/projects/<key>/<id>.jsonl
+	CodeBuddy Tool = "codebuddy"  // CodeBuddy Code CLI: ~/.codebuddy/projects/<key>/<id>.jsonl
+	Agy       Tool = "agy"        // Antigravity CLI: ~/.gemini/antigravity-cli/brain/<id>/...
+	Devin     Tool = "devin"      // Devin CLI: ~/.local/share/devin/cli/{sessions.db,sessions/}
+	Hermes    Tool = "hermes"     // Hermes Agent: ~/.hermes/state.db & ~/.hermes/profiles/*/state.db
+	Dsh       Tool = "dsh"        // DeepSeek Harness: ~/.dsh/sessions/<proj>/<id>/session*.jsonl
+	ZCode     Tool = "zcode"      // ZCode CLI: ~/.zcode/cli/db/db.sqlite
+	StepCode  Tool = "stepcode"   // Step Code: ~/.stepcode/agent/sessions/--<cwd>--/<time>_<id>.jsonl
 )
 
 // ToolSpec describes a supported coding agent tool in one place so discovery,
@@ -58,6 +68,16 @@ var toolSpecs = []ToolSpec{
 	{ID: OpenCode, Label: "OpenCode", Rank: 8, Aliases: []string{"opencode", "open-code", "oc"}, EnvDir: "CCLI_OPENCODE_DIRS"},
 	{ID: Omp, Label: "oh-my-pi", Rank: 9, Aliases: []string{"omp", "oh-my-pi", "ohmypi"}, EnvDir: "CCLI_OMP_DIRS"},
 	{ID: Droid, Label: "Factory Droid", Rank: 10, Aliases: []string{"droid", "factory", "factory-droid"}, EnvDir: "CCLI_DROID_DIRS"},
+	{ID: Cline, Label: "Cline CLI", Rank: 11, Aliases: []string{"cline", "cline-cli"}, EnvDir: "CCLI_CLINE_DIRS"},
+	{ID: Qoder, Label: "Qoder CLI", Rank: 12, Aliases: []string{"qoder", "qoder-cli", "qodercli", "qoder-cn"}, EnvDir: "CCLI_QODER_DIRS"},
+	{ID: WorkBuddy, Label: "WorkBuddy", Rank: 13, Aliases: []string{"workbuddy", "work-buddy", "workbuddy-ai"}, EnvDir: "CCLI_WORKBUDDY_DIRS"},
+	{ID: CodeBuddy, Label: "CodeBuddy Code", Rank: 14, Aliases: []string{"codebuddy", "code-buddy", "codebuddy-code"}, EnvDir: "CCLI_CODEBUDDY_DIRS"},
+	{ID: Agy, Label: "Antigravity CLI", Rank: 15, Aliases: []string{"agy", "antigravity", "antigravity-cli"}, EnvDir: "CCLI_AGY_DIRS"},
+	{ID: Devin, Label: "Devin CLI", Rank: 16, Aliases: []string{"devin", "devin-cli"}, EnvDir: "CCLI_DEVIN_DIRS"},
+	{ID: Hermes, Label: "Hermes Agent", Rank: 17, Aliases: []string{"hermes", "hermes-agent"}, EnvDir: "CCLI_HERMES_DIRS"},
+	{ID: Dsh, Label: "DeepSeek Harness", Rank: 18, Aliases: []string{"dsh", "deepseek-harness", "deepseek"}, EnvDir: "CCLI_DSH_DIRS"},
+	{ID: ZCode, Label: "ZCode", Rank: 19, Aliases: []string{"zcode", "z-code"}, EnvDir: "CCLI_ZCODE_DIRS"},
+	{ID: StepCode, Label: "Step Code", Rank: 20, Aliases: []string{"stepcode", "step-code", "step"}, EnvDir: "CCLI_STEPCODE_DIRS"},
 }
 
 // AllTools returns every supported tool spec in display rank order.
@@ -178,6 +198,26 @@ func (a Account) SelectEnv() (name, value string) {
 			return "FACTORY_HOME_OVERRIDE", filepath.Dir(filepath.Clean(a.Dir))
 		}
 		return "", ""
+	case Cline:
+		name, def = "CLINE_DIR", filepath.Join(home, ".cline")
+	case Qoder:
+		if strings.HasSuffix(filepath.Clean(a.Dir), ".qoder-cn") {
+			name, def = "QODERCN_CONFIG_DIR", filepath.Join(home, ".qoder-cn")
+		} else {
+			name, def = "QODER_CONFIG_DIR", filepath.Join(home, ".qoder")
+		}
+	case WorkBuddy:
+		name, def = "WORKBUDDY_CONFIG_DIR", filepath.Join(home, ".workbuddy")
+	case CodeBuddy:
+		name, def = "CODEBUDDY_CONFIG_DIR", filepath.Join(home, ".codebuddy")
+	case Hermes:
+		name, def = "HERMES_HOME", hermesDefaultDir(home)
+	case Dsh:
+		name, def = "DSH_HOME", filepath.Join(home, ".dsh")
+	case StepCode:
+		name, def = "STEP_CODING_AGENT_DIR", filepath.Join(home, ".stepcode", "agent")
+	case Agy, Devin, ZCode:
+		return "", ""
 	case Cursor, CursorIDE:
 		// The CLI resumes with `agent --resume` and does not take a home
 		// variable. The IDE has no resume command that reads this database.
@@ -282,6 +322,37 @@ func discover(withIdentity bool) ([]Account, error) {
 	}
 	for _, d := range droidDirs(home) {
 		add(Account{Name: droidName(d, home), Tool: Droid, Dir: d})
+	}
+	for _, d := range clineDirs(home) {
+		add(Account{Name: clineName(d, home), Tool: Cline, Dir: d})
+	}
+	for _, d := range qoderDirs(home) {
+		add(Account{Name: qoderName(d, home), Tool: Qoder, Dir: d})
+	}
+	wbDirs := workbuddyDirs(home)
+	for _, d := range wbDirs {
+		add(Account{Name: workbuddyName(d, home), Tool: WorkBuddy, Dir: d})
+	}
+	for _, d := range codebuddyDirs(home, wbDirs) {
+		add(Account{Name: codebuddyName(d, home), Tool: CodeBuddy, Dir: d})
+	}
+	for _, d := range agyDirs(home) {
+		add(Account{Name: agyName(d, home), Tool: Agy, Dir: d})
+	}
+	for _, d := range devinDirs(home) {
+		add(Account{Name: devinName(d, home), Tool: Devin, Dir: d})
+	}
+	for _, d := range hermesDirs(home) {
+		add(Account{Name: hermesName(d, home), Tool: Hermes, Dir: d})
+	}
+	for _, d := range dshDirs(home) {
+		add(Account{Name: dshName(d, home), Tool: Dsh, Dir: d})
+	}
+	for _, d := range zcodeDirs(home) {
+		add(Account{Name: zcodeName(d, home), Tool: ZCode, Dir: d})
+	}
+	for _, d := range stepcodeDirs(home) {
+		add(Account{Name: stepcodeName(d, home), Tool: StepCode, Dir: d})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Tool != out[j].Tool {
@@ -766,6 +837,380 @@ func droidName(dir, home string) string {
 		return "droid-" + filepath.Base(filepath.Dir(clean))
 	}
 	return "droid-" + strings.TrimPrefix(b, ".")
+}
+
+// clineDirs discovers Cline CLI homes (~/.cline, $CLINE_DIR, $CLINE_DATA_DIR,
+// $CLINE_SESSION_DATA_DIR). CCLI_CLINE_DIRS replaces the search.
+func clineDirs(home string) []string {
+	var dirs []string
+	if v := os.Getenv("CCLI_CLINE_DIRS"); v != "" {
+		dirs = filepath.SplitList(v)
+	} else {
+		if d := strings.TrimSpace(os.Getenv("CLINE_SESSION_DATA_DIR")); d != "" {
+			dirs = append(dirs, d)
+		}
+		if d := strings.TrimSpace(os.Getenv("CLINE_DATA_DIR")); d != "" {
+			dirs = append(dirs, filepath.Join(d, "sessions"))
+		}
+		if d := strings.TrimSpace(os.Getenv("CLINE_DIR")); d != "" {
+			dirs = append(dirs, filepath.Join(d, "data", "sessions"))
+		}
+		dirs = append(dirs, filepath.Join(home, ".cline", "data", "sessions"))
+	}
+	var out []string
+	for _, d := range dedupe(dirs) {
+		if st, err := os.Stat(d); err == nil && st.IsDir() {
+			out = append(out, d)
+		} else if st, err := os.Stat(filepath.Join(d, "data", "sessions")); err == nil && st.IsDir() {
+			out = append(out, filepath.Join(d, "data", "sessions"))
+		}
+	}
+	return dedupe(out)
+}
+
+func clineName(dir, home string) string {
+	if filepath.Clean(dir) == filepath.Join(home, ".cline", "data", "sessions") {
+		return "cline"
+	}
+	return "cline-" + filepath.Base(filepath.Clean(dir))
+}
+
+// qoderDirs discovers Qoder CLI homes (~/.qoder, ~/.qoder-cn, $QODER_CONFIG_DIR,
+// $QODERCN_CONFIG_DIR) that hold projects/. CCLI_QODER_DIRS replaces the search.
+func qoderDirs(home string) []string {
+	var dirs []string
+	if v := os.Getenv("CCLI_QODER_DIRS"); v != "" {
+		dirs = filepath.SplitList(v)
+	} else {
+		dirs = append(dirs, filepath.Join(home, ".qoder"), filepath.Join(home, ".qoder-cn"))
+		if d := strings.TrimSpace(os.Getenv("QODER_CONFIG_DIR")); d != "" {
+			dirs = append(dirs, d)
+		}
+		if d := strings.TrimSpace(os.Getenv("QODERCN_CONFIG_DIR")); d != "" {
+			dirs = append(dirs, d)
+		}
+	}
+	var out []string
+	for _, d := range dedupe(dirs) {
+		if st, err := os.Stat(filepath.Join(d, "projects")); err == nil && st.IsDir() {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func qoderName(dir, home string) string {
+	clean := filepath.Clean(dir)
+	switch clean {
+	case filepath.Join(home, ".qoder"):
+		return "qoder"
+	case filepath.Join(home, ".qoder-cn"):
+		return "qoder-cn"
+	}
+	return "qoder-" + strings.TrimPrefix(filepath.Base(clean), ".")
+}
+
+// workbuddyDirs discovers WorkBuddy / WorkBuddy AI homes (~/.workbuddy,
+// ~/.workbuddy-ai, $WORKBUDDY_CONFIG_DIR) that hold projects/.
+func workbuddyDirs(home string) []string {
+	var dirs []string
+	if v := os.Getenv("CCLI_WORKBUDDY_DIRS"); v != "" {
+		dirs = filepath.SplitList(v)
+	} else {
+		dirs = append(dirs, filepath.Join(home, ".workbuddy"), filepath.Join(home, ".workbuddy-ai"))
+		if d := strings.TrimSpace(os.Getenv("WORKBUDDY_CONFIG_DIR")); d != "" {
+			dirs = append(dirs, d)
+		}
+	}
+	var out []string
+	for _, d := range dedupe(dirs) {
+		if st, err := os.Stat(filepath.Join(d, "projects")); err == nil && st.IsDir() {
+			out = append(out, d)
+		}
+	}
+	return dedupeSameFile(out)
+}
+
+func workbuddyName(dir, home string) string {
+	clean := filepath.Clean(dir)
+	switch clean {
+	case filepath.Join(home, ".workbuddy"):
+		return "workbuddy"
+	case filepath.Join(home, ".workbuddy-ai"):
+		return "workbuddy-ai"
+	}
+	return "workbuddy-" + strings.TrimPrefix(filepath.Base(clean), ".")
+}
+
+// codebuddyDirs discovers CodeBuddy Code CLI homes (~/.codebuddy,
+// $CODEBUDDY_CONFIG_DIR) that hold projects/, skipping any symlink/alias that
+// resolves to a WorkBuddy dir already discovered (prevents double-counting).
+func codebuddyDirs(home string, skip []string) []string {
+	var dirs []string
+	if v := os.Getenv("CCLI_CODEBUDDY_DIRS"); v != "" {
+		dirs = filepath.SplitList(v)
+	} else {
+		dirs = append(dirs, filepath.Join(home, ".codebuddy"))
+		if d := strings.TrimSpace(os.Getenv("CODEBUDDY_CONFIG_DIR")); d != "" {
+			dirs = append(dirs, d)
+		}
+	}
+	var out []string
+	for _, d := range dedupe(dirs) {
+		if st, err := os.Stat(filepath.Join(d, "projects")); err != nil || !st.IsDir() {
+			continue
+		}
+		dup := false
+		for _, s := range skip {
+			if sameDir(d, s) {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			out = append(out, d)
+		}
+	}
+	return dedupeSameFile(out)
+}
+
+func codebuddyName(dir, home string) string {
+	if filepath.Clean(dir) == filepath.Join(home, ".codebuddy") {
+		return "codebuddy"
+	}
+	return "codebuddy-" + strings.TrimPrefix(filepath.Base(filepath.Clean(dir)), ".")
+}
+
+// agyDirs discovers Antigravity CLI data folders (~/.gemini/antigravity-cli)
+// holding brain/ with transcript_full.jsonl files.
+func agyDirs(home string) []string {
+	base := filepath.Join(home, ".gemini", "antigravity-cli")
+	var dirs []string
+	if v := os.Getenv("CCLI_AGY_DIRS"); v != "" {
+		dirs = filepath.SplitList(v)
+	} else {
+		dirs = []string{base}
+	}
+	var out []string
+	for _, d := range dedupe(dirs) {
+		if m, _ := filepath.Glob(filepath.Join(d, "brain", "*", ".system_generated", "logs", "transcript_full.jsonl")); len(m) > 0 {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func agyName(dir, home string) string {
+	if filepath.Clean(dir) == filepath.Join(home, ".gemini", "antigravity-cli") {
+		return "agy"
+	}
+	return "agy-" + filepath.Base(filepath.Clean(dir))
+}
+
+// devinDirs discovers Devin CLI data folders ($DEVIN_SESSIONS_DIR/cli,
+// $XDG_DATA_HOME/devin/cli, ~/.local/share/devin/cli).
+func devinDirs(home string) []string {
+	var dirs []string
+	if v := os.Getenv("CCLI_DEVIN_DIRS"); v != "" {
+		dirs = filepath.SplitList(v)
+	} else {
+		if d := strings.TrimSpace(os.Getenv("DEVIN_SESSIONS_DIR")); d != "" {
+			dirs = append(dirs, filepath.Join(d, "cli"))
+		}
+		dirs = append(dirs, devinDefaultDir(home))
+	}
+	var out []string
+	for _, d := range dedupe(dirs) {
+		if devinData(d) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func devinDefaultDir(home string) string {
+	if runtime.GOOS == "windows" {
+		if app := os.Getenv("APPDATA"); app != "" {
+			return filepath.Join(app, "devin", "cli")
+		}
+	}
+	base := os.Getenv("XDG_DATA_HOME")
+	if base == "" {
+		base = filepath.Join(home, ".local", "share")
+	}
+	return filepath.Join(base, "devin", "cli")
+}
+
+func devinData(dir string) bool {
+	if st, err := os.Stat(filepath.Join(dir, "sessions.db")); err == nil && st.Mode().IsRegular() {
+		return true
+	}
+	if m, _ := filepath.Glob(filepath.Join(dir, "sessions", "*", "log.jsonl")); len(m) > 0 {
+		return true
+	}
+	return false
+}
+
+func devinName(dir, home string) string {
+	if filepath.Clean(dir) == filepath.Clean(devinDefaultDir(home)) {
+		return "devin"
+	}
+	return "devin-" + filepath.Base(filepath.Clean(dir))
+}
+
+// hermesDirs discovers Hermes Agent homes (~/.hermes, $HERMES_HOME, and
+// profiles under <root>/profiles/*) holding state.db.
+func hermesDirs(home string) []string {
+	var dirs []string
+	if v := os.Getenv("CCLI_HERMES_DIRS"); v != "" {
+		dirs = filepath.SplitList(v)
+	} else {
+		root := hermesDefaultDir(home)
+		if d := strings.TrimSpace(os.Getenv("HERMES_HOME")); d != "" {
+			root = d
+			if filepath.Base(filepath.Dir(filepath.Clean(root))) == "profiles" {
+				root = filepath.Dir(filepath.Dir(filepath.Clean(root)))
+			}
+		}
+		dirs = append(dirs, root)
+		if profs, _ := filepath.Glob(filepath.Join(root, "profiles", "*")); len(profs) > 0 {
+			dirs = append(dirs, profs...)
+		}
+	}
+	var out []string
+	for _, d := range dedupe(dirs) {
+		if st, err := os.Stat(filepath.Join(d, "state.db")); err == nil && st.Mode().IsRegular() {
+			out = append(out, d)
+		}
+	}
+	return dedupeSameFile(out)
+}
+
+func hermesDefaultDir(home string) string {
+	if runtime.GOOS == "windows" {
+		la := os.Getenv("LOCALAPPDATA")
+		if la == "" {
+			la = filepath.Join(home, "AppData", "Local")
+		}
+		return filepath.Join(la, "hermes")
+	}
+	return filepath.Join(home, ".hermes")
+}
+
+func hermesName(dir, home string) string {
+	clean := filepath.Clean(dir)
+	if clean == filepath.Clean(hermesDefaultDir(home)) {
+		return "hermes"
+	}
+	return "hermes-" + strings.TrimPrefix(filepath.Base(clean), ".")
+}
+
+// dshDirs discovers DeepSeek Harness homes (~/.dsh, $DSH_HOME) holding sessions/.
+func dshDirs(home string) []string {
+	var dirs []string
+	if v := os.Getenv("CCLI_DSH_DIRS"); v != "" {
+		dirs = filepath.SplitList(v)
+	} else {
+		dirs = append(dirs, filepath.Join(home, ".dsh"))
+		if d := strings.TrimSpace(os.Getenv("DSH_HOME")); d != "" {
+			dirs = append(dirs, d)
+		}
+	}
+	var out []string
+	for _, d := range dedupe(dirs) {
+		if st, err := os.Stat(filepath.Join(d, "sessions")); err == nil && st.IsDir() {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func dshName(dir, home string) string {
+	if filepath.Clean(dir) == filepath.Join(home, ".dsh") {
+		return "dsh"
+	}
+	return "dsh-" + strings.TrimPrefix(filepath.Base(filepath.Clean(dir)), ".")
+}
+
+// zcodeDirs discovers ZCode homes (~/.zcode) holding cli/db/db.sqlite.
+func zcodeDirs(home string) []string {
+	var dirs []string
+	if v := os.Getenv("CCLI_ZCODE_DIRS"); v != "" {
+		dirs = filepath.SplitList(v)
+	} else {
+		dirs = []string{filepath.Join(home, ".zcode")}
+	}
+	var out []string
+	for _, d := range dedupe(dirs) {
+		if st, err := os.Stat(filepath.Join(d, "cli", "db", "db.sqlite")); err == nil && st.Mode().IsRegular() {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func zcodeName(dir, home string) string {
+	if filepath.Clean(dir) == filepath.Join(home, ".zcode") {
+		return "zcode"
+	}
+	return "zcode-" + strings.TrimPrefix(filepath.Base(filepath.Clean(dir)), ".")
+}
+
+// stepcodeDirs discovers Step Code agent dirs (~/.stepcode/agent,
+// $STEP_CODING_AGENT_DIR) holding sessions/.
+func stepcodeDirs(home string) []string {
+	base := filepath.Join(home, ".stepcode", "agent")
+	if os.Getenv("CCLI_STEPCODE_DIRS") != "" {
+		return dirsOf("CCLI_STEPCODE_DIRS", base, "sessions")
+	}
+	var dirs []string
+	dirs = append(dirs, base)
+	if cfg := strings.TrimSpace(os.Getenv("STEPCODE_CONFIG_DIR")); cfg != "" {
+		dirs = append(dirs, filepath.Join(home, cfg, "agent"))
+	}
+	if d := strings.TrimSpace(os.Getenv("STEP_CODING_AGENT_DIR")); d != "" {
+		dirs = append(dirs, d)
+	}
+	var out []string
+	for _, d := range dedupe(dirs) {
+		if st, err := os.Stat(filepath.Join(d, "sessions")); err == nil && st.IsDir() {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func stepcodeName(dir, home string) string {
+	if filepath.Clean(dir) == filepath.Join(home, ".stepcode", "agent") {
+		return "stepcode"
+	}
+	return "stepcode-" + filepath.Base(filepath.Dir(filepath.Clean(dir)))
+}
+
+func sameDir(a, b string) bool {
+	sa, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	sb, err := os.Stat(b)
+	return err == nil && os.SameFile(sa, sb)
+}
+
+func dedupeSameFile(dirs []string) []string {
+	var out []string
+	for _, d := range dirs {
+		dup := false
+		for _, prev := range out {
+			if sameDir(d, prev) {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 func dedupe(dirs []string) []string {

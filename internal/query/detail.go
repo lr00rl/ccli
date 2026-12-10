@@ -544,6 +544,36 @@ func (d *DB) resume(det *SessionDetail) Resume {
 		r.Program, r.Args = "opencode", []string{"-s", det.ID}
 	case account.Droid:
 		r.Program, r.Args = "droid", []string{"--resume", det.ID}
+	case account.Cline:
+		r.Program, r.Args = "cline", []string{"--id", det.ID}
+	case account.Qoder:
+		prog := "qodercli"
+		if strings.HasSuffix(acct.Name, "-cn") || strings.HasSuffix(filepath.Clean(acct.Dir), ".qoder-cn") {
+			prog = "qoderclicn"
+		}
+		r.Program, r.Args = prog, []string{"--resume", det.ID}
+	case account.CodeBuddy:
+		r.Program, r.Args = "codebuddy", []string{"--resume", det.ID}
+	case account.Agy:
+		r.Program, r.Args = "agy", []string{"--conversation", det.ID}
+	case account.Devin:
+		r.Program, r.Args = "devin", []string{"--resume", det.ID}
+	case account.Hermes:
+		r.Program, r.Args = "hermes", []string{"--resume", det.ID}
+	case account.StepCode:
+		r.Program, r.Args = "step", []string{"--session", det.ID}
+	case account.WorkBuddy:
+		r.Program = "WorkBuddy"
+		r.Reason = "WorkBuddy is a desktop app with no CLI resume command"
+		return r
+	case account.ZCode:
+		r.Program = "ZCode"
+		r.Reason = "ZCode is a desktop app with no CLI resume command"
+		return r
+	case account.Dsh:
+		r.Program = "dsh"
+		r.Reason = "DeepSeek Harness has no command to resume a session by id"
+		return r
 	default:
 		r.Program, r.Args, r.ForkArg = "claude", []string{"--resume", det.ID}, "--fork-session"
 	}
