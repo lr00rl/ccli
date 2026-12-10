@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"net/url"
 	"os"
+	"path/filepath"
 
 	_ "modernc.org/sqlite"
 )
@@ -34,9 +35,20 @@ func Open(path string) (*sql.DB, error) {
 	return try(path, "mode=ro&immutable=1")
 }
 
+// FileURI turns a local filesystem path into a SQLite file: URI that works
+// on Unix and Windows (normalizing backslashes and leading slash for drive
+// letters such as C:\...).
+func FileURI(path, query string) string {
+	p := filepath.ToSlash(path)
+	if len(p) >= 2 && p[1] == ':' && ((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z')) {
+		p = "/" + p
+	}
+	u := url.URL{Scheme: "file", Path: p, RawQuery: query}
+	return u.String()
+}
+
 func try(path, query string) (*sql.DB, error) {
-	u := url.URL{Scheme: "file", Path: path, RawQuery: query}
-	db, err := sql.Open("sqlite", u.String())
+	db, err := sql.Open("sqlite", FileURI(path, query))
 	if err != nil {
 		return nil, err
 	}

@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/lr00rl/ccli/internal/account"
@@ -504,7 +503,7 @@ func cmdResume(ctx context.Context, a *app, args []string) error {
 			return fmt.Errorf("cd %s: %w", r.Cwd, err)
 		}
 	}
-	return syscall.Exec(bin, argv, env)
+	return execReplace(bin, argv, env)
 }
 
 func withoutVar(env []string, name string) []string {

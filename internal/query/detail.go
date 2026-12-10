@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -580,7 +581,11 @@ func (d *DB) resume(det *SessionDetail) Resume {
 	line := func(args ...string) string {
 		cmd := r.Program + " " + strings.Join(args, " ")
 		if r.EnvValue != "" {
-			cmd = r.Env + "=" + shellQuote(r.EnvValue) + " " + cmd
+			if runtime.GOOS == "windows" {
+				cmd = "$env:" + r.Env + "=" + psQuote(r.EnvValue) + "; " + cmd
+			} else {
+				cmd = r.Env + "=" + shellQuote(r.EnvValue) + " " + cmd
+			}
 		}
 		return cmd
 	}
@@ -588,7 +593,11 @@ func (d *DB) resume(det *SessionDetail) Resume {
 	// A Cursor transcript directory is where the log lives, not the project
 	// the session worked in. Resuming from there opens the wrong folder.
 	if det.Cwd != "" && !cursorStoreDir(det.Cwd) {
-		r.Command = "cd " + shellQuote(det.Cwd) + " && " + r.Command
+		if runtime.GOOS == "windows" {
+			r.Command = "Set-Location -LiteralPath " + psQuote(det.Cwd) + "; " + r.Command
+		} else {
+			r.Command = "cd " + shellQuote(det.Cwd) + " && " + r.Command
+		}
 	}
 	switch {
 	case r.ConfigDir == "":
@@ -620,7 +629,12 @@ func archived(det *SessionDetail, home string) bool {
 
 // cursorStoreDir is where the CLI keeps transcripts, not a project folder.
 func cursorStoreDir(p string) bool {
-	return strings.Contains(p, "/.cursor/projects/") || strings.Contains(p, "/.cursor/chats/")
+	s := strings.ReplaceAll(p, "\\", "/")
+	return strings.Contains(s, "/.cursor/projects/") || strings.Contains(s, "/.cursor/chats/")
+}
+
+func psQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
 func shellQuote(s string) string {

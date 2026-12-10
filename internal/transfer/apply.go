@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/lr00rl/ccli/internal/account"
@@ -378,20 +377,6 @@ func copyRegularIf(src, dst string, check func() error) error {
 	done = true
 	if err := syncDir(filepath.Dir(dst)); err != nil {
 		return fmt.Errorf("copy %s: %w", dst, err)
-	}
-	return nil
-}
-
-// syncDir makes a change to a directory's entries durable: a rename into
-// it, a link, a new file or folder.
-func syncDir(dir string) error {
-	f, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	if err := f.Sync(); err != nil && !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.ENOTSUP) {
-		return err // file systems that cannot sync a directory say so with these
 	}
 	return nil
 }
@@ -779,7 +764,7 @@ func relocate(src, dst string) error {
 		return fmt.Errorf("archive %s: %w", dst, err)
 	}
 	if err := os.Rename(src, dst); err != nil {
-		if !errors.Is(err, syscall.EXDEV) {
+		if !isCrossDevice(err) {
 			return fmt.Errorf("archive %s: %w", src, err)
 		}
 		// copyEntry syncs every file and folder it makes before the

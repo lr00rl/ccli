@@ -855,7 +855,7 @@ func copyText(text, what string) tea.Cmd {
 	if what == "" {
 		what = "prompt"
 	}
-	for _, c := range [][]string{{"pbcopy"}, {"wl-copy"}, {"xclip", "-selection", "clipboard"}} {
+	for _, c := range [][]string{{"pbcopy"}, {"wl-copy"}, {"xclip", "-selection", "clipboard"}, {"clip"}} {
 		if _, err := exec.LookPath(c[0]); err == nil {
 			return func() tea.Msg {
 				cmd := exec.Command(c[0], c[1:]...)

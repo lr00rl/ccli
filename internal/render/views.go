@@ -352,9 +352,14 @@ func dedup(ss []string) []string {
 	return out
 }
 
-// ShortHome writes a path under the home folder as ~/...
+// ShortHome writes a path under the home folder as ~/... (or ~\... on Windows).
 func ShortHome(p string) string {
-	if h, err := os.UserHomeDir(); err == nil && h != "" && h != "/" && (p == h || strings.HasPrefix(p, h+"/")) {
+	h, err := os.UserHomeDir()
+	if err != nil || h == "" || h == "/" {
+		return p
+	}
+	sep := string(os.PathSeparator)
+	if p == h || strings.HasPrefix(p, h+sep) || strings.HasPrefix(p, h+"/") {
 		return "~" + strings.TrimPrefix(p, h)
 	}
 	return p

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"syscall"
 	"time"
 
 	"github.com/lr00rl/ccli/internal/cursorusage"
@@ -29,8 +28,7 @@ var startRefresh = func() error {
 		return err
 	}
 	cmd := exec.Command(exe, cursorRefreshCmd)
-	// A session of its own: closing the terminal does not stop the read.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	detachCmd(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}

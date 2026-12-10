@@ -14,7 +14,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"unicode"
 )
 
@@ -1225,9 +1224,4 @@ func dedupe(dirs []string) []string {
 		out = append(out, d)
 	}
 	return out
-}
-
-func alive(pid int) bool {
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
 }

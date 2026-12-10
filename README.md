@@ -60,6 +60,8 @@ code, and `ccli version` says which you have.
 
 ### Build & install from a local checkout
 
+**macOS / Linux:**
+
 ```sh
 # 1. Install into $GOPATH/bin (or $GOBIN if set, typically ~/go/bin/ccli)
 go install .
@@ -73,6 +75,21 @@ go build -o ~/.local/bin/ccli .
 # 3. Verify which binary is picked up and run tests
 which ccli && ccli version
 go test ./...
+```
+
+**Windows (PowerShell):**
+
+```powershell
+# 1. Install into %GOPATH%\bin (typically %USERPROFILE%\go\bin\ccli.exe)
+go install .
+
+# Or with version metadata
+$ver = git describe --tags --always --dirty
+go install -ldflags "-X github.com/lr00rl/ccli/internal/cli.Version=$ver" .
+
+# 2. Verify
+Get-Command ccli
+ccli version
 ```
 
 Make sure `$(go env GOPATH)/bin` (or `~/.local/bin`) is on your `PATH`. To
