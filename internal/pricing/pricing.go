@@ -79,6 +79,23 @@ var Builtin = map[string]Price{
 	"gpt-5-mini":         {Input: 0.25, Output: 2, CacheRead: 0.025, FastInput: 0.45, FastOutput: 3.60},
 	"gpt-5-nano":         {Input: 0.05, Output: 0.40, CacheRead: 0.005},
 	"gpt-5-pro":          {Input: 15, Output: 120, CacheRead: 15},
+
+	// Google Gemini API list prices (standard tier).
+	"gemini-2.5-pro":         {Input: 1.25, Output: 10, CacheRead: 0.3125, LongThreshold: 200_000, LongInput: 2.50, LongOutput: 15},
+	"gemini-2.5-flash":       {Input: 0.30, Output: 2.50, CacheRead: 0.075},
+	"gemini-2.5-flash-lite":  {Input: 0.10, Output: 0.40, CacheRead: 0.025},
+	"gemini-3-pro-preview":   {Input: 2.00, Output: 12, CacheRead: 0.20, LongThreshold: 200_000, LongInput: 4.00, LongOutput: 18},
+	"gemini-3-flash-preview": {Input: 0.50, Output: 3.00, CacheRead: 0.05},
+
+	// xAI Grok API list prices.
+	"grok-4":      {Input: 3.00, Output: 15, CacheRead: 0.75},
+	"grok-4-fast": {Input: 0.20, Output: 0.50, CacheRead: 0.05},
+	"grok-code-fast-1": {Input: 0.20, Output: 1.50, CacheRead: 0.02},
+
+	// Moonshot Kimi API list prices.
+	"kimi-k2":          {Input: 0.60, Output: 2.50, CacheRead: 0.15},
+	"kimi-k2.5":        {Input: 0.60, Output: 2.50, CacheRead: 0.15},
+	"kimi-for-coding":  {Input: 0.60, Output: 2.50, CacheRead: 0.15},
 }
 
 // Table is the effective price table.

@@ -34,8 +34,9 @@ type SessionHeader struct {
 	ParentSession string
 }
 
-// ReadHeader reads a session file's first line. A file that does not begin
-// with a session line is skipped.
+// ReadHeader reads a session file's session header line. Pi writes it on line
+// 0; oh-my-pi (omp) may place a fixed-width {"type":"title",...} line on line
+// 0 before the session header, so up to 4 lines are checked.
 func ReadHeader(path string) (SessionHeader, bool) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -43,20 +44,24 @@ func ReadHeader(path string) (SessionHeader, bool) {
 	}
 	defer f.Close()
 	br := bufio.NewReader(f)
-	line, err := br.ReadBytes('\n')
-	if err != nil && len(line) == 0 {
-		return SessionHeader{}, false
+	for i := 0; i < 4; i++ {
+		line, err := br.ReadBytes('\n')
+		if len(line) > 0 {
+			var v struct {
+				Type          string `json:"type"`
+				ID            string `json:"id"`
+				Cwd           string `json:"cwd"`
+				ParentSession string `json:"parentSession"`
+			}
+			if json.Unmarshal(bytes.TrimSpace(line), &v) == nil && v.Type == "session" && v.ID != "" {
+				return SessionHeader{ID: v.ID, Cwd: v.Cwd, ParentSession: v.ParentSession}, true
+			}
+		}
+		if err != nil {
+			break
+		}
 	}
-	var v struct {
-		Type          string `json:"type"`
-		ID            string `json:"id"`
-		Cwd           string `json:"cwd"`
-		ParentSession string `json:"parentSession"`
-	}
-	if json.Unmarshal(bytes.TrimSpace(line), &v) != nil || v.Type != "session" || v.ID == "" {
-		return SessionHeader{}, false
-	}
-	return SessionHeader{ID: v.ID, Cwd: v.Cwd, ParentSession: v.ParentSession}, true
+	return SessionHeader{}, false
 }
 
 // FileSessionID is the session id in a session file's name,
@@ -166,7 +171,7 @@ func readAt(r io.Reader, session string, base int64, targetID string, view bool)
 	res.CursorConversations = cursorConversations(session, tree)
 	for i, rc := range tree {
 		on := active[i]
-		if rc.kind == "session_info" && on && rc.title != "" {
+		if (rc.kind == "session_info" || rc.kind == "title_change" || rc.kind == "title") && (on || rc.id == "") && rc.title != "" {
 			res.CustomTitle = rc.title
 		}
 		if rc.usage != nil && rc.kind != "message" {
@@ -358,6 +363,7 @@ func decode(off int64, body []byte) (rec, bool) {
 		Cwd           string          `json:"cwd"`
 		ParentSession string          `json:"parentSession"`
 		Name          string          `json:"name"`
+		Title         string          `json:"title"`
 		Provider      string          `json:"provider"`
 		ModelID       string          `json:"modelId"`
 		Model         string          `json:"model"`
@@ -375,6 +381,9 @@ func decode(off int64, body []byte) (rec, bool) {
 		off: off, id: raw.ID, kind: raw.Type, ts: iso(raw.Timestamp),
 		cwd: raw.Cwd, title: raw.Name, summary: raw.Summary, parentFile: raw.ParentSession,
 		targetID: raw.TargetID, label: raw.Label,
+	}
+	if rc.title == "" && raw.Title != "" {
+		rc.title = raw.Title
 	}
 	if raw.ParentID != nil {
 		rc.parent = *raw.ParentID

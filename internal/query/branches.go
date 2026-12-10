@@ -53,7 +53,7 @@ type branchParsed struct {
 }
 
 func (d *DB) fillBranches(ctx context.Context, det *SessionDetail) error {
-	if det.Tool != account.Pi {
+	if det.Tool != account.Pi && det.Tool != account.Omp {
 		return nil
 	}
 	var mainID int64
@@ -133,8 +133,8 @@ func (d *DB) ResolveBranch(ctx context.Context, ref, branchRef string) (string, 
 }
 
 func resolveBranchIn(det *SessionDetail, branchRef string) (string, *BranchRow, error) {
-	if det.Tool != account.Pi {
-		return "", nil, fmt.Errorf("--branch is supported for pi sessions only (%s is %s)", ShortID(det.ID), det.Tool)
+	if det.Tool != account.Pi && det.Tool != account.Omp {
+		return "", nil, fmt.Errorf("--branch is supported for pi and omp sessions only (%s is %s)", ShortID(det.ID), det.Tool)
 	}
 	q := strings.TrimSpace(branchRef)
 	if q == "" {

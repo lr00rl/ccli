@@ -526,12 +526,24 @@ func (d *DB) resume(det *SessionDetail) Resume {
 		r.Program, r.Args = "codex", []string{"resume", det.ID}
 	case account.Pi:
 		r.Program, r.Args = "pi", []string{"--session", det.ID}
+	case account.Omp:
+		r.Program, r.Args = "omp", []string{"--resume", det.ID}
 	case account.Cursor:
 		r.Program, r.Args = "agent", []string{"--resume", det.ID}
 	case account.CursorIDE:
 		r.Program = "Cursor IDE"
 		r.Reason = "this session is in the Cursor IDE; open it from the Agents window in " + det.Cwd
 		return r
+	case account.Grok:
+		r.Program, r.Args, r.ForkArg = "grok", []string{"--resume", det.ID}, "--fork-session"
+	case account.Gemini:
+		r.Program, r.Args = "gemini", []string{"--resume", det.ID}
+	case account.Kimi:
+		r.Program, r.Args = "kimi", []string{"--session", det.ID}
+	case account.OpenCode:
+		r.Program, r.Args = "opencode", []string{"-s", det.ID}
+	case account.Droid:
+		r.Program, r.Args = "droid", []string{"--resume", det.ID}
 	default:
 		r.Program, r.Args, r.ForkArg = "claude", []string{"--resume", det.ID}, "--fork-session"
 	}

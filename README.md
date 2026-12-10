@@ -1,41 +1,71 @@
 # ccli
 
-A terminal tool for every Claude Code, Codex, Pi, and Cursor session on your
-machine, across all of your accounts. The Cursor CLI and the Cursor IDE are
-separate accounts: the same conversation is not merged across them. It shows
-what each session used and what that cost, turn by turn: every prompt you
-typed, what the model did with it, which subagents and workflow runs it
-started and what they cost. It also shows where your subscription limits
-stand, moves a Claude Code session from one account to another and back
-without mixing up whose usage is whose, and clears out sessions that hold
-nothing.
+A terminal tool for every Claude Code, Codex, Pi, Cursor (CLI & IDE), Grok
+Build, Gemini CLI, Kimi Code, OpenCode, oh-my-pi (`omp`), and Factory Droid
+session on your machine, across all of your accounts. The Cursor CLI and the
+Cursor IDE are separate accounts: the same conversation is not merged across
+them. It shows what each session used and what that cost, turn by turn: every
+prompt you typed, what the model did with it, which subagents and workflow
+runs it started and what they cost. It also shows where your subscription
+limits stand, moves a Claude Code session from one account to another and
+back without mixing up whose usage is whose, and clears out sessions that
+hold nothing.
 
 ![ccli stats: totals, daily usage, projects, models, accounts, active hours, session shape and skills](docs/images/stats.png)
 
-An account is one Claude Code config dir: `~/.claude` (shown as `default`) or
-`~/.claude-<name>` (shown as `<name>`), the dir you select with
-`CLAUDE_CONFIG_DIR`. A Codex home is an account too: `~/.codex` (shown as
-`codex`) or `~/.codex-<name>`. Pi's agent dir `~/.pi/agent` is `pi`
-(`PI_CODING_AGENT_DIR` for another). The Cursor CLI home `~/.cursor` is
-`cursor`. The Cursor IDE user directory is `cursor-ide`. If you keep a
-personal and a work login side by side, ccli sees both and keeps their usage
-apart.
+An account is one agent home directory:
+
+- **Claude Code**: `~/.claude` (`default`) or `~/.claude-<name>` (`<name>`), selected with `CLAUDE_CONFIG_DIR`
+- **Codex**: `~/.codex` (`codex`) or `~/.codex-<name>` (`CODEX_HOME`)
+- **Pi**: `~/.pi/agent` (`pi`, or `PI_CODING_AGENT_DIR`)
+- **Cursor CLI / IDE**: `~/.cursor` (`cursor`) and the Cursor IDE user directory (`cursor-ide`)
+- **Grok Build**: `~/.grok` / `~/.grok-*` (`grok`, or `GROK_HOME`; supports both `agent-host/sessions/` SQLite and legacy `sessions/*/updates.jsonl`)
+- **Gemini CLI**: `~/.gemini` (`gemini`, or `GEMINI_CLI_HOME`)
+- **Kimi Code / kimi-cli**: `~/.kimi` / `~/.kimi-*` (`kimi`, or `KIMI_SHARE_DIR`)
+- **OpenCode**: `$XDG_DATA_HOME/opencode` / `~/.local/share/opencode` (`opencode`, `opencode.db` v1/v2 or `storage/`)
+- **oh-my-pi**: `~/.omp/agent`, `~/.omp/profiles/*/agent`, or `$XDG_DATA_HOME/omp` (`omp`)
+- **Factory Droid**: `~/.factory` (`droid`, or `FACTORY_HOME_OVERRIDE`)
+
+If you keep a personal and a work login side by side, ccli sees both and
+keeps their usage apart.
 
 The [tutorial](docs/tutorial.md) walks through the common jobs step by step:
 reviewing your prompts, following agents, switching accounts and watching
 your limits.
 
-## Install
+## Install & Build from Source
 
-Requires Go 1.26 or later.
+Requires Go 1.26 or later (pure Go, no CGO required).
+
+### From GitHub release / main
 
 ```sh
 go install github.com/lr00rl/ccli@latest
 ```
 
 Releases are tagged: `@latest` installs the newest one, `@main` the newest
-code, and `ccli version` says which you have. Or from a checkout:
-`go build -o ~/.local/bin/ccli .`
+code, and `ccli version` says which you have.
+
+### Build & install from a local checkout
+
+```sh
+# 1. Install into $GOPATH/bin (or $GOBIN if set, typically ~/go/bin/ccli)
+go install .
+
+# Or build with an explicit version tag (git commit / branch)
+go install -ldflags "-X github.com/lr00rl/ccli/internal/cli.Version=$(git describe --tags --always --dirty)" .
+
+# 2. Or build a standalone binary to a custom location on PATH
+go build -o ~/.local/bin/ccli .
+
+# 3. Verify which binary is picked up and run tests
+which ccli && ccli version
+go test ./...
+```
+
+Make sure `$(go env GOPATH)/bin` (or `~/.local/bin`) is on your `PATH`. To
+test a new build without touching your main index database, override the DB
+path with `CCLI_DB=/tmp/ccli-test.db ccli accounts --days 0`.
 
 The first command indexes every transcript. That takes about 10 seconds for
 4 GB on an M-series Mac. Later commands read only what was added since and
@@ -72,7 +102,7 @@ ccli sessions                         # active in the last 30 days, newest first
 ccli sessions -a work --days 7 --sort cost -n 20
 ccli sessions --project checkout -q payment
 ccli sessions --dir . --days 0        # every session started in this folder or below
-ccli sessions --tool codex            # only Codex sessions (or claude, pi, cursor, cursor-ide)
+ccli sessions --tool codex            # filter by tool: claude, codex, pi, cursor, cursor-ide, grok, gemini, kimi, opencode, omp, droid (aliases accepted)
 ```
 
 ![ccli sessions](docs/images/sessions.png)

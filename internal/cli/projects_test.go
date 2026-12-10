@@ -139,6 +139,13 @@ func TestToolFlag(t *testing.T) {
 	if _, err := parse("-tool", "cursor"); err != nil {
 		t.Errorf("-tool cursor: %v", err)
 	}
+	f, err = parse("-tool", "Grok Build,gemini-cli,kimi-code,oc,oh-my-pi,factory")
+	if err != nil {
+		t.Fatalf("new platform aliases rejected: %v", err)
+	}
+	if want := []account.Tool{account.Grok, account.Gemini, account.Kimi, account.OpenCode, account.Omp, account.Droid}; !reflect.DeepEqual(f.Tools, want) {
+		t.Errorf("alias tools = %v, want %v", f.Tools, want)
+	}
 	if _, err := parse("-tool", "nope"); err == nil {
 		t.Error("-tool nope was accepted")
 	}

@@ -15,6 +15,11 @@ import (
 	"github.com/lr00rl/ccli/internal/conv"
 	"github.com/lr00rl/ccli/internal/cursorcli"
 	"github.com/lr00rl/ccli/internal/cursoride"
+	"github.com/lr00rl/ccli/internal/droid"
+	"github.com/lr00rl/ccli/internal/gemini"
+	"github.com/lr00rl/ccli/internal/grok"
+	"github.com/lr00rl/ccli/internal/kimi"
+	"github.com/lr00rl/ccli/internal/opencode"
 	"github.com/lr00rl/ccli/internal/pi"
 )
 
@@ -804,12 +809,22 @@ func (r *turnReader) turn(from, to int64, seq int) (*conv.Turn, error) {
 	switch r.d.toolOf(r.acct) {
 	case account.Codex:
 		return codex.ReadTurn(r.path, from, to, seq)
-	case account.Pi:
+	case account.Pi, account.Omp:
 		find = pi.FindTurn
 	case account.Cursor:
 		find = cursorcli.FindTurn
 	case account.CursorIDE:
 		find = cursoride.FindTurn
+	case account.Grok:
+		find = grok.FindTurn
+	case account.Gemini:
+		find = gemini.FindTurn
+	case account.Kimi:
+		find = kimi.FindTurn
+	case account.OpenCode:
+		find = opencode.FindTurn
+	case account.Droid:
+		find = droid.FindTurn
 	default:
 		return conv.ReadTurn(r.path, from, to, seq)
 	}
@@ -832,12 +847,22 @@ func (d *DB) readAgent(acct, path string) ([]conv.Turn, error) {
 	switch d.toolOf(acct) {
 	case account.Codex:
 		return codex.ReadRange(path)
-	case account.Pi:
+	case account.Pi, account.Omp:
 		return pi.ReadRange(path)
 	case account.Cursor:
 		return cursorcli.ReadRange(path)
 	case account.CursorIDE:
 		return cursoride.ReadRange(path)
+	case account.Grok:
+		return grok.ReadRange(path)
+	case account.Gemini:
+		return gemini.ReadRange(path)
+	case account.Kimi:
+		return kimi.ReadRange(path)
+	case account.OpenCode:
+		return opencode.ReadRange(path)
+	case account.Droid:
+		return droid.ReadRange(path)
 	default:
 		return conv.ReadRange(path, 0, 0, 1, true)
 	}
