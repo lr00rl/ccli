@@ -88,14 +88,14 @@ var Builtin = map[string]Price{
 	"gemini-3-flash-preview": {Input: 0.50, Output: 3.00, CacheRead: 0.05},
 
 	// xAI Grok API list prices.
-	"grok-4":      {Input: 3.00, Output: 15, CacheRead: 0.75},
-	"grok-4-fast": {Input: 0.20, Output: 0.50, CacheRead: 0.05},
+	"grok-4":           {Input: 3.00, Output: 15, CacheRead: 0.75},
+	"grok-4-fast":      {Input: 0.20, Output: 0.50, CacheRead: 0.05},
 	"grok-code-fast-1": {Input: 0.20, Output: 1.50, CacheRead: 0.02},
 
 	// Moonshot Kimi API list prices.
-	"kimi-k2":          {Input: 0.60, Output: 2.50, CacheRead: 0.15},
-	"kimi-k2.5":        {Input: 0.60, Output: 2.50, CacheRead: 0.15},
-	"kimi-for-coding":  {Input: 0.60, Output: 2.50, CacheRead: 0.15},
+	"kimi-k2":         {Input: 0.60, Output: 2.50, CacheRead: 0.15},
+	"kimi-k2.5":       {Input: 0.60, Output: 2.50, CacheRead: 0.15},
+	"kimi-for-coding": {Input: 0.60, Output: 2.50, CacheRead: 0.15},
 }
 
 // Table is the effective price table.

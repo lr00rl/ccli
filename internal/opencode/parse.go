@@ -336,9 +336,9 @@ func parseV2Messages(db *sql.DB, id string, res transcript.Result, view bool) (t
 }
 
 type v1Msg struct {
-	ID      string  `json:"id"`
-	Role    string  `json:"role"`
-	ModelID string  `json:"modelID"`
+	ID      string `json:"id"`
+	Role    string `json:"role"`
+	ModelID string `json:"modelID"`
 	Model   struct {
 		ID string `json:"id"`
 	} `json:"model"`

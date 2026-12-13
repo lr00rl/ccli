@@ -361,27 +361,27 @@ func FindTurn(turns []conv.Turn, _ int64, seq int) *conv.Turn {
 
 type ahUsage struct {
 	Session struct {
-		InputTokens         int64                  `json:"inputTokens"`
-		OutputTokens        int64                  `json:"outputTokens"`
-		CachedReadTokens    int64                  `json:"cachedReadTokens"`
-		CacheCreationTokens int64                  `json:"cacheCreationTokens"`
-		ReasoningTokens     int64                  `json:"reasoningTokens"`
-		ModelCalls          int                    `json:"modelCalls"`
-		PrimaryModelID      string                 `json:"primaryModelId"`
-		ModelUsage          map[string]ahModelUse  `json:"modelUsage"`
+		InputTokens         int64                 `json:"inputTokens"`
+		OutputTokens        int64                 `json:"outputTokens"`
+		CachedReadTokens    int64                 `json:"cachedReadTokens"`
+		CacheCreationTokens int64                 `json:"cacheCreationTokens"`
+		ReasoningTokens     int64                 `json:"reasoningTokens"`
+		ModelCalls          int                   `json:"modelCalls"`
+		PrimaryModelID      string                `json:"primaryModelId"`
+		ModelUsage          map[string]ahModelUse `json:"modelUsage"`
 	} `json:"session"`
 	Turns []struct {
-		TurnNumber          int                    `json:"turnNumber"`
-		EndedAt             string                 `json:"endedAt"`
-		TurnID              string                 `json:"turnId"`
-		InputTokens         int64                  `json:"inputTokens"`
-		OutputTokens        int64                  `json:"outputTokens"`
-		CachedReadTokens    int64                  `json:"cachedReadTokens"`
-		CacheCreationTokens int64                  `json:"cacheCreationTokens"`
-		ReasoningTokens     int64                  `json:"reasoningTokens"`
-		ModelCalls          int                    `json:"modelCalls"`
-		PrimaryModelID      string                 `json:"primaryModelId"`
-		ModelUsage          map[string]ahModelUse  `json:"modelUsage"`
+		TurnNumber          int                   `json:"turnNumber"`
+		EndedAt             string                `json:"endedAt"`
+		TurnID              string                `json:"turnId"`
+		InputTokens         int64                 `json:"inputTokens"`
+		OutputTokens        int64                 `json:"outputTokens"`
+		CachedReadTokens    int64                 `json:"cachedReadTokens"`
+		CacheCreationTokens int64                 `json:"cacheCreationTokens"`
+		ReasoningTokens     int64                 `json:"reasoningTokens"`
+		ModelCalls          int                   `json:"modelCalls"`
+		PrimaryModelID      string                `json:"primaryModelId"`
+		ModelUsage          map[string]ahModelUse `json:"modelUsage"`
 	} `json:"turns"`
 }
 
