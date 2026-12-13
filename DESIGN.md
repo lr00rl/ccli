@@ -1,17 +1,14 @@
 # ccli design
 
-`ccli` reports on Claude Code, Codex, Pi, and Cursor sessions across several
-local accounts, and moves Claude Code sessions between accounts. An account
-is one Claude Code config dir: `~/.claude` (account `default`) or
-`~/.claude-<name>` (account `<name>`), selected with `CLAUDE_CONFIG_DIR`; or
-one Codex home: `~/.codex` (account `codex`) or `~/.codex-<name>` (account
-`codex-<name>`), selected with `CODEX_HOME`; or one Pi agent dir:
-`~/.pi/agent` (account `pi`), selected with `PI_CODING_AGENT_DIR`; or the
-Cursor CLI data dir `~/.cursor` (account `cursor`); or the Cursor IDE user
-dir (account `cursor-ide`). `CCLI_CONFIG_DIRS`, `CCLI_CODEX_DIRS`,
-`CCLI_PI_DIRS`, `CCLI_CURSOR_DIRS` and `CCLI_CURSOR_IDE_DIRS` replace each
-search. Cursor CLI transcripts and IDE composers stay in different accounts
-even when an id appears in both.
+`ccli` reports on 21 local coding-agent session platforms across accounts:
+Claude Code, Codex, Pi, Cursor (CLI & IDE), Grok Build, Gemini CLI, Kimi Code,
+OpenCode, oh-my-pi (`omp`), Factory Droid, Cline CLI, Qoder CLI, WorkBuddy /
+WorkBuddy AI, CodeBuddy Code, Antigravity CLI (`agy`), Devin CLI, Hermes Agent,
+DeepSeek Harness (`dsh`), ZCode, and Step Code, and moves Claude Code sessions
+between accounts. Each tool discovers its standard home/env locations and
+exposes a `CCLI_*_DIRS` override env var (listed in `account.AllTools()`).
+Cursor CLI transcripts and IDE composers stay in different accounts even when
+an id appears in both.
 
 ## Boundaries
 
@@ -298,6 +295,98 @@ session or subagent id in a `cursor-ide` account is the IDE's copy: its
 `copied_from` names that account and it takes no billed usage, so the list,
 account totals, `stats` and `show` bill the conversation once, on the IDE
 row (`billedHere` in `internal/query/cursor_use.go`).
+
+## Grok Build, Gemini CLI, Kimi Code, OpenCode, oh-my-pi, Droid
+
+These six are read-only session platforms integrated alongside Codex, Pi, and
+Cursor. `diff`, `copy`, `move`, `fork` and `resume -a` stay Claude Code only;
+`hide`, `unhide`, `tag`, `clean` (via hide), `sessions`, `projects`, `show`,
+`log`, `export`, `view`, `prompts`, `stats`, and `resume` work across all of
+them. Tool filtering (`--tool`) resolves canonical ids and common aliases via
+`account.ParseTool` (e.g. `grok-build`, `gemini-cli`, `kimi-code`, `oc`,
+`oh-my-pi`, `factory`).
+
+- **Grok Build (`grok`)**: supports both storage layouts under `~/.grok` (or
+  `$GROK_HOME`):
+  1. Current `agent-host` layout: `agent-host/sessions/<id>/session.sqlite`
+     (`ItemTable` manifest/turnModel/listingProjection + `cursorDiskKV`
+     content-addressed message blobs referenced from the root protobuf blob),
+     `meta.json`, `usage.json`, `grok-session-model`, and `grok-last-active-at`.
+     Subagent linkage comes from `agent-host/data.sqlite`
+     (`agentHostDaemon:subagentInvocation:*`) with a fallback to
+     `agent-host/projects/*/agent-transcripts/<parent>/subagents/*.jsonl`.
+     Subagent token rollups stored inside the parent's `usage.json` under
+     `turnId` `usage:<child-id>:*` are split out onto the child subagent row
+     so neither side double-counts. SQLite files are opened strictly through
+     `sqlitero` so no `-wal`/`-shm` sidecar is ever created.
+  2. Legacy `updates` layout: `sessions/<url-encoded-cwd>/<id>/updates.jsonl`
+     plus `summary.json` and `subagents/`.
+  `resume` runs `grok --resume <id>` (with `--fork-session` supported for
+  `resume --fork`).
+- **Gemini CLI (`gemini`)**: reads `~/.gemini/tmp/<proj>/chats/session-*.json`
+  and append-only `session-*.jsonl` (`$set`, `$patch`, `$rewindTo`). Resolves
+  `cwd` from `.project_root`, `~/.gemini/projects.json`, and
+  `~/.gemini/history/<proj>/.project_root`. Keeps the newest snapshot when
+  multiple files share one `sessionId`. Uncached input subtracts `cached` from
+  `input`; output includes `thoughts`. `resume` runs `gemini --resume <id>`.
+- **Kimi Code (`kimi`)**: supports both Python `kimi-cli`
+  (`sessions/<md5(cwd)>/<id>/wire.jsonl`, `state.json`, `kimi.json`,
+  `subagents/<agent>/wire.jsonl` + `meta.json`) and TypeScript Kimi Code
+  (`sessions/<slug>/<id>/agents/main/wire.jsonl`, `agents/<agent>/wire.jsonl`,
+  `session_index.jsonl`, skipping pre-fork records before `"type":"forked"`).
+  `resume` runs `kimi --session <id>`.
+- **OpenCode (`opencode`)**: reads `$XDG_DATA_HOME/opencode/opencode.db`
+  through `sqlitero` (both OpenCode 2 `session_v2`/`session_message` and v1
+  `session`/`message`/`part` tables, keeping native `cost` when recorded) or
+  legacy `storage/session/` JSON files when no database exists. Subagents
+  (`parent_id`) attach to their parent session. `resume` runs
+  `opencode -s <id>`.
+- **oh-my-pi (`omp`)**: discovers `~/.omp/agent/sessions`, profile dirs
+  (`~/.omp/profiles/*/agent/sessions`), and `$XDG_DATA_HOME/omp/sessions`,
+  reusing the Pi tree parser (with support for omp's leading `title` /
+  `title_change` entries and subagent JSONL files inside `<stem>/`), including
+  `tree` and `--branch` views. `resume` runs `omp --resume <id>`.
+- **Factory Droid (`droid`)**: reads `~/.factory/sessions/[<slug>/]<id>.jsonl`
+  (`session_start` + Anthropic-style message events, respecting
+  `forkedAtMessageId` and `callingSessionId` subagents) plus companion
+  `<id>.settings.json` for model and session token totals. `resume` runs
+  `droid --resume <id>`.
+- **Cline CLI (`cline`)**: reads `~/.cline/data/sessions/<id>/<id>.messages.json`
+  and `<id>.json` manifest (plus `<agent>.messages.json` subagents), honoring
+  `metadata.fork.forkedAt` to avoid double-counting forked prefixes. `resume`
+  runs `cline --id <id>`.
+- **Qoder CLI (`qoder`)**: discovers `~/.qoder` and `~/.qoder-cn` and reuses
+  the Claude Code JSONL scanner/parser (`projects/<key>/<id>.jsonl` and
+  subagents). `resume` runs `qodercli --resume <id>` (or `qoderclicn`).
+- **WorkBuddy / WorkBuddy AI (`workbuddy`) & CodeBuddy Code (`codebuddy`)**:
+  reads OpenAI Agents SDK JSONL under `<dir>/projects/.../<id>.jsonl`
+  (`message`, `reasoning`, `function_call`, `function_call_result`,
+  `providerData.usage` deduplicated by `providerData.messageId`), deduplicating
+  symlinked `~/.codebuddy` → `~/.workbuddy` folders so sessions are never
+  counted twice. `codebuddy` resumes with `codebuddy --resume <id>`.
+- **Antigravity CLI (`agy`)**: reads
+  `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`
+  with titles, workspace paths, and subagent parent folding from
+  `conversation_summaries.db` (via `sqlitero`). `resume` runs
+  `agy --conversation <id>`.
+- **Devin CLI (`devin`)**: reads `$XDG_DATA_HOME/devin/cli/sessions.db` (via
+  `sqlitero`) and/or `sessions/<id>/log.jsonl` + `meta.json`, deduplicating
+  repeated `message_id` and `request_id` nodes. `resume` runs
+  `devin --resume <id>`.
+- **Hermes Agent (`hermes`)**: reads `~/.hermes/state.db` and profile stores
+  `~/.hermes/profiles/*/state.db` (via `sqlitero`), supporting `\x00json:`
+  encoded message parts and reconciling `session_model_usage` with `sessions`
+  residuals. `resume` runs `hermes --resume <id>`.
+- **DeepSeek Harness (`dsh`)**: reads plain JSONL
+  `~/.dsh/sessions/<proj>/<id>/session[.vN].jsonl`, respecting `delegationDepth`
+  subagent chains and fork seed boundaries (`seedLength` / `session/end-seed`).
+- **ZCode (`zcode`)**: reads `~/.zcode/cli/db/db.sqlite` through the OpenCode
+  SQLite reader (filtering non-`real_user` runtime rows and `forkOrigin`
+  copies).
+- **Step Code (`stepcode`)**: reads `~/.stepcode/agent/sessions/*/*.jsonl`
+  through the Pi tree parser (including `tree` and `--branch`), attaching
+  `subagent-*` and `workflow-*` children via `parentSessionId`. `resume` runs
+  `step --session <id>`.
 
 ## Relationships
 

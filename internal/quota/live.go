@@ -14,7 +14,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unicode"
 
@@ -496,9 +495,7 @@ func start(ctx context.Context, dir string, env []string, name string, args ...s
 	}
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Dir, cmd.Env = dir, env
-	// Its own process group, so a timeout or a kill ends whatever the tool
-	// started as well.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	isolateGroup(cmd)
 	cmd.Cancel = func() error { return killGroup(cmd) }
 	cmd.WaitDelay = 2 * time.Second
 	in, err := cmd.StdinPipe()
@@ -605,12 +602,6 @@ func (p *proc) wait(d time.Duration) {
 			p.trace("stderr:\n%s", msg)
 		}
 	})
-}
-
-// killGroup kills the tool and everything in its process group. It is only
-// called while the tool is running, so its group id cannot have been reused.
-func killGroup(cmd *exec.Cmd) error {
-	return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 }
 
 // tailBuffer keeps the last max bytes written to it. exec copies the

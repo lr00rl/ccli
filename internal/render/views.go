@@ -53,7 +53,7 @@ func (t Term) Accounts(rows []query.AccountSummary, days int) {
 				Num(a.Tokens.Input), Num(a.Tokens.Output), Num(a.Tokens.CacheRead), Num(a.Tokens.CacheWrite), USD(a.Cost.USD))
 		}
 	}
-	t.println(t.dim(fmt.Sprintf("ACTIVE, TOKENS, CACHE READ and COST cover the %s. Claude, Codex and Pi cost is list price. Cursor cost is the billed amount from the usage page.", span)))
+	t.println(t.dim(fmt.Sprintf("ACTIVE, TOKENS, CACHE READ and COST cover the %s. List price is used for token-logged tools; Cursor cost is the billed amount from the usage page.", span)))
 }
 
 // Sessions prints a session list.
@@ -352,9 +352,14 @@ func dedup(ss []string) []string {
 	return out
 }
 
-// ShortHome writes a path under the home folder as ~/...
+// ShortHome writes a path under the home folder as ~/... (or ~\... on Windows).
 func ShortHome(p string) string {
-	if h, err := os.UserHomeDir(); err == nil && h != "" && h != "/" && (p == h || strings.HasPrefix(p, h+"/")) {
+	h, err := os.UserHomeDir()
+	if err != nil || h == "" || h == "/" {
+		return p
+	}
+	sep := string(os.PathSeparator)
+	if p == h || strings.HasPrefix(p, h+sep) || strings.HasPrefix(p, h+"/") {
 		return "~" + strings.TrimPrefix(p, h)
 	}
 	return p

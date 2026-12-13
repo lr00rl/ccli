@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -261,9 +262,23 @@ func (a *app) page(t render.Term, off bool, draw func(render.Term)) error {
 	}
 	pager := os.Getenv("PAGER")
 	if pager == "" {
+		if runtime.GOOS == "windows" {
+			_, err := io.Copy(out, &buf)
+			return err
+		}
 		pager = "less -FRX"
 	}
-	cmd := exec.Command("sh", "-c", pager)
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		parts := strings.Fields(pager)
+		if len(parts) == 0 {
+			_, err := io.Copy(out, &buf)
+			return err
+		}
+		cmd = exec.Command(parts[0], parts[1:]...)
+	} else {
+		cmd = exec.Command("sh", "-c", pager)
+	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(buf.Bytes()), f, a.errw
 	cmd.Env = append(os.Environ(), "LESSCHARSET=utf-8")
 	if err := cmd.Run(); err != nil {

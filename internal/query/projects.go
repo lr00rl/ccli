@@ -120,16 +120,28 @@ func sortProjects(ps []ProjectRow, by string) {
 }
 
 // Under reports whether path is dir or inside it, comparing whole path
-// segments: /a/b/c is under /a/b, but /a/bc is not.
+// segments: /a/b/c is under /a/b, but /a/bc is not. Handles both POSIX and
+// Windows paths (backslashes and case-insensitive drive letters/segments).
 func Under(path, dir string) bool {
 	if path == "" || dir == "" {
 		return false
 	}
-	if dir == "/" {
-		return strings.HasPrefix(path, "/")
+	p := strings.ReplaceAll(path, "\\", "/")
+	d := strings.ReplaceAll(dir, "\\", "/")
+	if d == "/" {
+		return strings.HasPrefix(p, "/")
 	}
-	dir = strings.TrimSuffix(dir, "/")
-	return path == dir || strings.HasPrefix(path, dir+"/")
+	// Windows paths (drive letter like C:/... or UNC //server/...) compare case-insensitively.
+	winPath := (len(d) >= 2 && d[1] == ':') || strings.HasPrefix(d, "//")
+	if winPath {
+		p = strings.ToLower(p)
+		d = strings.ToLower(d)
+	}
+	if len(d) == 3 && d[1] == ':' && d[2] == '/' {
+		return strings.HasPrefix(p, d)
+	}
+	d = strings.TrimSuffix(d, "/")
+	return p == d || strings.HasPrefix(p, d+"/")
 }
 
 // UnderAny returns the first of dirs that path is under, or "".

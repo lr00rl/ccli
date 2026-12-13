@@ -17,13 +17,24 @@ import (
 	"time"
 
 	"github.com/lr00rl/ccli/internal/account"
+	"github.com/lr00rl/ccli/internal/agy"
+	"github.com/lr00rl/ccli/internal/cline"
 	"github.com/lr00rl/ccli/internal/codex"
 	"github.com/lr00rl/ccli/internal/cursorcli"
 	"github.com/lr00rl/ccli/internal/cursoride"
+	"github.com/lr00rl/ccli/internal/devin"
+	"github.com/lr00rl/ccli/internal/droid"
+	"github.com/lr00rl/ccli/internal/dsh"
+	"github.com/lr00rl/ccli/internal/gemini"
+	"github.com/lr00rl/ccli/internal/grok"
+	"github.com/lr00rl/ccli/internal/hermes"
+	"github.com/lr00rl/ccli/internal/kimi"
+	"github.com/lr00rl/ccli/internal/opencode"
 	"github.com/lr00rl/ccli/internal/pi"
 	"github.com/lr00rl/ccli/internal/pricing"
 	"github.com/lr00rl/ccli/internal/store"
 	"github.com/lr00rl/ccli/internal/transcript"
+	"github.com/lr00rl/ccli/internal/workbuddy"
 )
 
 // ParserVersion changes when parsing changes; files parsed by an older version
@@ -116,7 +127,33 @@ func Run(ctx context.Context, st *store.Store, accts []account.Account, prices *
 				found, err = scanCursorIDE(a)
 				ideStamps[a.Name] = stamp
 			}
-		default:
+		case account.Grok:
+			found, err = scanGrok(a)
+		case account.Gemini:
+			found, err = scanGemini(a)
+		case account.Kimi:
+			found, err = scanKimi(a)
+		case account.OpenCode, account.ZCode:
+			found, err = scanOpenCode(a)
+		case account.Omp:
+			found, err = scanOmp(a)
+		case account.StepCode:
+			found, err = scanStepCode(a)
+		case account.Droid:
+			found, err = scanDroid(a)
+		case account.Cline:
+			found, err = scanCline(a)
+		case account.WorkBuddy, account.CodeBuddy:
+			found, err = scanWorkBuddy(a)
+		case account.Agy:
+			found, err = scanAgy(a)
+		case account.Devin:
+			found, err = scanDevin(a)
+		case account.Hermes:
+			found, err = scanHermes(a)
+		case account.Dsh:
+			found, err = scanDsh(a)
+		default: // Claude Code and Qoder (Claude-format JSONL under projects/)
 			found, rs, err = scan(a, knownRuns, opt.Rebuild)
 		}
 		if err != nil {
@@ -438,14 +475,14 @@ func plan(d discovered, old store.File, rebuild bool) (job, bool) {
 	f := d.file
 	j := job{file: f, meta: d.meta, tool: d.tool, cwd: d.cwd, title: d.title, model: d.model, started: d.started, ended: d.ended,
 		agentType: d.agentType, toolUse: d.toolUse, parentAgent: d.parentAgent}
-	if d.tool == account.CursorIDE {
-		return planIDE(j, old, rebuild)
+	if wholeSnapshot(d.tool) {
+		return planSnapshot(j, old, rebuild)
 	}
 	if old.ID == 0 {
 		return j, true
 	}
 	j.file.ID = old.ID
-	// Pi and Cursor CLI rewrite or branch in place. A changed file is read
+	// Pi, omp and Cursor CLI rewrite or branch in place. A changed file is read
 	// again from the start so an abandoned branch is not left in the index
 	// as if it were still the conversation.
 	if rebuild || old.Parser != fileParser(d.tool) || f.Size < old.Offset || refiled(d.tool, f, old) || old.Account != f.Account ||
@@ -471,8 +508,17 @@ func plan(d discovered, old store.File, rebuild bool) (job, bool) {
 	return j, true
 }
 
+func wholeSnapshot(t account.Tool) bool {
+	switch t {
+	case account.CursorIDE, account.Grok, account.Gemini, account.Kimi, account.OpenCode, account.ZCode,
+		account.Droid, account.Cline, account.WorkBuddy, account.CodeBuddy, account.Agy, account.Devin, account.Hermes, account.Dsh:
+		return true
+	}
+	return false
+}
+
 func fullReread(t account.Tool) bool {
-	return t == account.Pi || t == account.Cursor
+	return t == account.Pi || t == account.Omp || t == account.StepCode || t == account.Cursor
 }
 
 // fileParser is the parser stamp stored on a file. Cursor and Pi carry their
@@ -482,18 +528,19 @@ func fileParser(t account.Tool) int {
 	switch t {
 	case account.Cursor, account.CursorIDE:
 		return 6
-	case account.Pi:
+	case account.Pi, account.Omp, account.StepCode:
 		return 5
+	case account.Grok, account.Gemini, account.Kimi, account.OpenCode, account.ZCode,
+		account.Droid, account.Cline, account.WorkBuddy, account.CodeBuddy, account.Agy, account.Devin, account.Hermes, account.Dsh:
+		return 1
 	default:
 		return ParserVersion
 	}
 }
 
-// planIDE keys a composer on its lastUpdatedAt, stored as the file's size
-// and mtime, and on its bubble count and newest bubble row, stored as the
-// head hash: Cursor writes a reply's bubbles minutes after it last moves
-// lastUpdatedAt. The path is not a real file, so there is nothing to hash.
-func planIDE(j job, old store.File, rebuild bool) (job, bool) {
+// planSnapshot keys a whole-session source on its composite Size, MTime, and
+// HeadHash rather than incremental byte offsets.
+func planSnapshot(j job, old store.File, rebuild bool) (job, bool) {
 	if old.ID == 0 {
 		return j, true
 	}
@@ -506,11 +553,15 @@ func planIDE(j job, old store.File, rebuild bool) (job, bool) {
 	return j, false
 }
 
-// refiled reports a Cursor transcript that its side data now files under
-// another session or kind, as when store.db or a composer header shows late
-// that a chat is a subagent. The file is read again so all its rows move.
+// refiled reports a session whose side data now files it under another parent
+// session or kind (e.g. a chat discovered late to be a subagent). The file is
+// read again so all its rows move.
 func refiled(t account.Tool, f, old store.File) bool {
-	return (t == account.Cursor || t == account.CursorIDE) && (f.SessionID != old.SessionID || f.Kind != old.Kind)
+	switch t {
+	case account.Cursor, account.CursorIDE, account.Grok, account.OpenCode, account.ZCode, account.Droid, account.Agy, account.Dsh:
+		return f.SessionID != old.SessionID || f.Kind != old.Kind
+	}
+	return false
 }
 
 // continueFrom is the parse state an incremental parse of a file starts with.
@@ -632,8 +683,31 @@ func parseAll(ctx context.Context, st *store.Store, jobs []job, prices *pricing.
 }
 
 func parseOne(j job) parsed {
-	if j.tool == account.CursorIDE {
+	switch j.tool {
+	case account.CursorIDE:
 		return parseIDE(j)
+	case account.Grok:
+		return parseGrokJob(j)
+	case account.Gemini:
+		return parseGeminiJob(j)
+	case account.Kimi:
+		return parseKimiJob(j)
+	case account.OpenCode, account.ZCode:
+		return parseOpenCodeJob(j)
+	case account.Droid:
+		return parseDroidJob(j)
+	case account.Cline:
+		return parseClineJob(j)
+	case account.WorkBuddy, account.CodeBuddy:
+		return parseWorkBuddyJob(j)
+	case account.Agy:
+		return parseAgyJob(j)
+	case account.Devin:
+		return parseDevinJob(j)
+	case account.Hermes:
+		return parseHermesJob(j)
+	case account.Dsh:
+		return parseDshJob(j)
 	}
 	f, err := os.Open(j.file.Path)
 	if err != nil {
@@ -668,18 +742,25 @@ func parseOne(j job) parsed {
 		if res, meta, err = codex.Parse(f, kind, thread, j.state); err == nil && meta != nil && kind == transcript.Subagent {
 			agent = codexAgent(meta, j.file.SessionID)
 		}
-	case account.Pi:
+	case account.Pi, account.Omp, account.StepCode:
 		thread := j.file.SessionID
 		if kind == transcript.Subagent && j.file.AgentID != "" {
 			thread = j.file.AgentID
 		}
 		res, err = pi.Parse(f, thread, j.state)
+		if err == nil && j.tool == account.Omp {
+			res.Entrypoint = "omp"
+		} else if err == nil && j.tool == account.StepCode {
+			res.Entrypoint = "stepcode"
+		}
 		if err == nil && kind == transcript.Subagent {
 			agent = piAgentMeta(j.agentType, res.FirstPrompt)
-			// Tie this run back to the parent transcript's subagent toolResult
-			// via its pi-subagents run directory UUID (ToolUseID stays out of
-			// workflow RunID aggregation).
-			agent.ToolUseID = piRunDirID(j.file.Path)
+			if j.tool == account.Pi {
+				// Tie this run back to the parent transcript's subagent toolResult
+				// via its pi-subagents run directory UUID (ToolUseID stays out of
+				// workflow RunID aggregation).
+				agent.ToolUseID = piRunDirID(j.file.Path)
+			}
 			// The run's header names its parent's file; that is the subagent
 			// link, not a session it continues.
 			res.ContinuedIn = nil
@@ -712,7 +793,7 @@ func parseOne(j job) parsed {
 	if err != nil {
 		return parsed{err: err}
 	}
-	if (j.tool == account.Cursor || j.tool == account.Pi) && j.file.Kind == "subagent" {
+	if (j.tool == account.Cursor || j.tool == account.Pi || j.tool == account.Omp || j.tool == account.StepCode) && j.file.Kind == "subagent" {
 		asSubagent(&res)
 	}
 	if j.tool == account.Cursor {
@@ -770,6 +851,343 @@ func parseIDE(j job) parsed {
 	if agent != nil {
 		up.Agent = &store.AgentMeta{AgentType: agent.Type, Description: agent.Description, ToolUseID: agent.ToolUseID}
 	}
+	return parsed{up: up, bytes: res.Consumed}
+}
+
+func parseGrokJob(j job) parsed {
+	thread, parent := j.file.SessionID, ""
+	if j.file.Kind == "subagent" && j.file.AgentID != "" {
+		thread, parent = j.file.AgentID, j.file.SessionID
+	}
+	res, agentType, err := grok.Parse(j.file.Path, thread, parent, j.file.Kind == "subagent")
+	if err != nil {
+		return parsed{err: err}
+	}
+	if res.Cwd == "" {
+		res.Cwd = j.cwd
+	}
+	if res.AITitle == "" && j.title != "" {
+		res.AITitle = j.title
+	}
+	if res.FirstTS == 0 {
+		res.FirstTS = j.started
+	}
+	if j.ended > res.LastTS {
+		res.LastTS = j.ended
+	}
+	if res.FirstTS == 0 {
+		res.FirstTS = j.file.MTime
+	}
+	if res.LastTS == 0 {
+		res.LastTS = j.file.MTime
+	}
+	var agent *store.AgentMeta
+	if j.file.Kind == "subagent" {
+		if agentType == "" {
+			agentType = j.agentType
+		}
+		if agentType == "" {
+			agentType = "subagent"
+		}
+		agent = &store.AgentMeta{
+			AgentType:   agentType,
+			ToolUseID:   j.toolUse,
+			ParentAgent: j.parentAgent,
+		}
+		if res.FirstPrompt != "" {
+			agent.Description = clean(res.FirstPrompt, 200)
+		}
+		asSubagent(&res)
+	}
+	up := store.Update{File: j.file, Reset: j.reset, From: 0, Result: res, Ledger: j.ledger, Agent: agent}
+	up.File.Offset = j.file.Size
+	up.File.Parser = fileParser(j.tool)
+	return parsed{up: up, bytes: res.Consumed}
+}
+
+func parseGeminiJob(j job) parsed {
+	res, err := gemini.Parse(j.file.Path, j.cwd)
+	if err != nil {
+		return parsed{err: err}
+	}
+	if res.FirstTS == 0 {
+		res.FirstTS = j.file.MTime
+	}
+	if res.LastTS == 0 {
+		res.LastTS = j.file.MTime
+	}
+	up := store.Update{File: j.file, Reset: j.reset, From: 0, Result: res, Ledger: j.ledger}
+	up.File.Offset = j.file.Size
+	up.File.Parser = fileParser(j.tool)
+	return parsed{up: up, bytes: res.Consumed}
+}
+
+func parseKimiJob(j job) parsed {
+	thread := j.file.SessionID
+	if j.file.Kind == "subagent" && j.file.AgentID != "" {
+		thread = j.file.AgentID
+	}
+	side := kimi.Side{
+		SessionID:    thread,
+		Cwd:          j.cwd,
+		Title:        j.title,
+		DefaultModel: j.model,
+		CreatedMS:    j.started,
+		IsSubagent:   j.file.Kind == "subagent",
+	}
+	res, err := kimi.Parse(j.file.Path, side)
+	if err != nil {
+		return parsed{err: err}
+	}
+	if res.FirstTS == 0 {
+		res.FirstTS = j.file.MTime
+	}
+	if res.LastTS == 0 {
+		res.LastTS = j.file.MTime
+	}
+	var agent *store.AgentMeta
+	if j.file.Kind == "subagent" {
+		typ := j.agentType
+		if typ == "" {
+			typ = "subagent"
+		}
+		desc := j.title
+		if desc == "" {
+			desc = clean(res.FirstPrompt, 200)
+		}
+		agent = &store.AgentMeta{AgentType: typ, Description: desc}
+		asSubagent(&res)
+	}
+	up := store.Update{File: j.file, Reset: j.reset, From: 0, Result: res, Ledger: j.ledger, Agent: agent}
+	up.File.Offset = j.file.Size
+	up.File.Parser = fileParser(j.tool)
+	return parsed{up: up, bytes: res.Consumed}
+}
+
+func parseOpenCodeJob(j job) parsed {
+	res, err := opencode.Parse(j.file.Path)
+	if err != nil {
+		return parsed{err: err}
+	}
+	if res.Cwd == "" {
+		res.Cwd = j.cwd
+	}
+	if res.AITitle == "" && j.title != "" {
+		res.AITitle = j.title
+	}
+	if res.FirstTS == 0 {
+		res.FirstTS = j.started
+	}
+	if res.LastTS == 0 {
+		res.LastTS = j.ended
+	}
+	var agent *store.AgentMeta
+	if j.file.Kind == "subagent" {
+		desc := j.title
+		if desc == "" {
+			desc = clean(res.FirstPrompt, 200)
+		}
+		agent = &store.AgentMeta{AgentType: "subagent", Description: desc}
+		asSubagent(&res)
+	}
+	up := store.Update{File: j.file, Reset: j.reset, From: 0, Result: res, Ledger: j.ledger, Agent: agent}
+	up.File.Offset = j.file.Size
+	up.File.Parser = fileParser(j.tool)
+	return parsed{up: up, bytes: res.Consumed}
+}
+
+func parseDroidJob(j job) parsed {
+	res, err := droid.Parse(j.file.Path)
+	if err != nil {
+		return parsed{err: err}
+	}
+	if res.Cwd == "" {
+		res.Cwd = j.cwd
+	}
+	if res.FirstTS == 0 {
+		res.FirstTS = j.file.MTime
+	}
+	if res.LastTS == 0 {
+		res.LastTS = j.file.MTime
+	}
+	var agent *store.AgentMeta
+	if j.file.Kind == "subagent" {
+		desc := j.title
+		if desc == "" {
+			desc = clean(res.FirstPrompt, 200)
+		}
+		agent = &store.AgentMeta{AgentType: "subagent", Description: desc}
+		asSubagent(&res)
+	}
+	up := store.Update{File: j.file, Reset: j.reset, From: 0, Result: res, Ledger: j.ledger, Agent: agent}
+	up.File.Offset = j.file.Size
+	up.File.Parser = fileParser(j.tool)
+	return parsed{up: up, bytes: res.Consumed}
+}
+
+func parseClineJob(j job) parsed {
+	thread := j.file.SessionID
+	if j.file.Kind == "subagent" && j.file.AgentID != "" {
+		thread = j.file.AgentID
+	}
+	res, err := cline.Parse(j.file.Path, thread)
+	if err != nil {
+		return parsed{err: err}
+	}
+	if res.Cwd == "" {
+		res.Cwd = j.cwd
+	}
+	if res.FirstTS == 0 {
+		res.FirstTS = j.file.MTime
+	}
+	if res.LastTS == 0 {
+		res.LastTS = j.file.MTime
+	}
+	var agent *store.AgentMeta
+	if j.file.Kind == "subagent" {
+		agent = &store.AgentMeta{AgentType: "subagent", Description: clean(res.FirstPrompt, 200)}
+		asSubagent(&res)
+	}
+	up := store.Update{File: j.file, Reset: j.reset, From: 0, Result: res, Ledger: j.ledger, Agent: agent}
+	up.File.Offset = j.file.Size
+	up.File.Parser = fileParser(j.tool)
+	return parsed{up: up, bytes: res.Consumed}
+}
+
+func parseWorkBuddyJob(j job) parsed {
+	speaker := workbuddy.Speaker
+	if j.tool == account.CodeBuddy {
+		speaker = "CodeBuddy"
+	}
+	thread := j.file.SessionID
+	if j.file.Kind == "subagent" && j.file.AgentID != "" {
+		thread = j.file.AgentID
+	}
+	res, err := workbuddy.Parse(j.file.Path, thread, speaker)
+	if err != nil {
+		return parsed{err: err}
+	}
+	if res.FirstTS == 0 {
+		res.FirstTS = j.file.MTime
+	}
+	if res.LastTS == 0 {
+		res.LastTS = j.file.MTime
+	}
+	var agent *store.AgentMeta
+	if j.file.Kind == "subagent" {
+		agent = &store.AgentMeta{AgentType: "subagent", Description: clean(res.FirstPrompt, 200)}
+		asSubagent(&res)
+	}
+	up := store.Update{File: j.file, Reset: j.reset, From: 0, Result: res, Ledger: j.ledger, Agent: agent}
+	up.File.Offset = j.file.Size
+	up.File.Parser = fileParser(j.tool)
+	return parsed{up: up, bytes: res.Consumed}
+}
+
+func parseAgyJob(j job) parsed {
+	thread := j.file.SessionID
+	if j.file.Kind == "subagent" && j.file.AgentID != "" {
+		thread = j.file.AgentID
+	}
+	res, err := agy.Parse(j.file.Path, agy.Side{SessionID: thread, Cwd: j.cwd, Title: j.title})
+	if err != nil {
+		return parsed{err: err}
+	}
+	if res.FirstTS == 0 {
+		res.FirstTS = j.file.MTime
+	}
+	if res.LastTS == 0 {
+		res.LastTS = j.file.MTime
+	}
+	var agent *store.AgentMeta
+	if j.file.Kind == "subagent" {
+		typ := j.agentType
+		if typ == "" {
+			typ = "subagent"
+		}
+		agent = &store.AgentMeta{AgentType: typ, Description: clean(res.FirstPrompt, 200), ParentAgent: j.parentAgent}
+		asSubagent(&res)
+	}
+	up := store.Update{File: j.file, Reset: j.reset, From: 0, Result: res, Ledger: j.ledger, Agent: agent}
+	up.File.Offset = j.file.Size
+	up.File.Parser = fileParser(j.tool)
+	return parsed{up: up, bytes: res.Consumed}
+}
+
+func parseDevinJob(j job) parsed {
+	res, err := devin.Parse(j.file.Path)
+	if err != nil {
+		return parsed{err: err}
+	}
+	if res.Cwd == "" {
+		res.Cwd = j.cwd
+	}
+	if res.AITitle == "" && j.title != "" {
+		res.AITitle = j.title
+	}
+	if res.FirstTS == 0 {
+		res.FirstTS = j.file.MTime
+	}
+	if res.LastTS == 0 {
+		res.LastTS = j.ended
+	}
+	if res.LastTS == 0 {
+		res.LastTS = j.file.MTime
+	}
+	up := store.Update{File: j.file, Reset: j.reset, From: 0, Result: res, Ledger: j.ledger}
+	up.File.Offset = j.file.Size
+	up.File.Parser = fileParser(j.tool)
+	return parsed{up: up, bytes: res.Consumed}
+}
+
+func parseHermesJob(j job) parsed {
+	res, err := hermes.Parse(j.file.Path)
+	if err != nil {
+		return parsed{err: err}
+	}
+	if res.Cwd == "" {
+		res.Cwd = j.cwd
+	}
+	if res.AITitle == "" && j.title != "" {
+		res.AITitle = j.title
+	}
+	if res.FirstTS == 0 {
+		res.FirstTS = j.started
+	}
+	if res.LastTS == 0 {
+		res.LastTS = j.ended
+	}
+	up := store.Update{File: j.file, Reset: j.reset, From: 0, Result: res, Ledger: j.ledger}
+	up.File.Offset = j.file.Size
+	up.File.Parser = fileParser(j.tool)
+	return parsed{up: up, bytes: res.Consumed}
+}
+
+func parseDshJob(j job) parsed {
+	res, err := dsh.Parse(j.file.Path)
+	if err != nil {
+		return parsed{err: err}
+	}
+	if res.Cwd == "" {
+		res.Cwd = j.cwd
+	}
+	if res.FirstTS == 0 {
+		res.FirstTS = j.started
+	}
+	if res.FirstTS == 0 {
+		res.FirstTS = j.file.MTime
+	}
+	if res.LastTS == 0 {
+		res.LastTS = j.file.MTime
+	}
+	var agent *store.AgentMeta
+	if j.file.Kind == "subagent" {
+		agent = &store.AgentMeta{AgentType: "subagent", Description: clean(res.FirstPrompt, 200), ParentAgent: j.parentAgent}
+		asSubagent(&res)
+	}
+	up := store.Update{File: j.file, Reset: j.reset, From: 0, Result: res, Ledger: j.ledger, Agent: agent}
+	up.File.Offset = j.file.Size
+	up.File.Parser = fileParser(j.tool)
 	return parsed{up: up, bytes: res.Consumed}
 }
 

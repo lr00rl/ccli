@@ -15,6 +15,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"github.com/lr00rl/ccli/internal/sqlitero"
 	"github.com/lr00rl/ccli/internal/transcript"
 )
 
@@ -1089,7 +1090,8 @@ func markAllDirty(ctx context.Context, tx *sql.Tx) error {
 func openDB(path string) (*Store, error) {
 	// Write transactions take the lock when they begin, so two ccli runs
 	// cannot interleave a read of a file's offset with a write of it.
-	db, err := sql.Open("sqlite", "file:"+path+"?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)")
+	uri := sqlitero.FileURI(path, "_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)")
+	db, err := sql.Open("sqlite", uri)
 	if err != nil {
 		return nil, err
 	}

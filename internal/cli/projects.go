@@ -94,17 +94,21 @@ func dirFlag(fs *flag.FlagSet, f *query.Filter) {
 	})
 }
 
-// toolFlag adds -tool: only sessions of one agent.
+// toolFlag adds -tool: only sessions of one agent. Accepts canonical ids and
+// common aliases (e.g. "Grok Build", "gemini-cli", "kimi-code", "oh-my-pi").
 func toolFlag(fs *flag.FlagSet, f *query.Filter) {
-	fs.Func("tool", "only sessions of this agent: claude, codex, pi, cursor or cursor-ide (repeat or comma separate)", func(s string) error {
-		for _, t := range strings.Split(s, ",") {
-			switch tool := account.Tool(strings.TrimSpace(t)); tool {
-			case "":
-			case account.Claude, account.Codex, account.Pi, account.Cursor, account.CursorIDE:
-				f.Tools = append(f.Tools, tool)
-			default:
-				return fmt.Errorf("%q is not claude, codex, pi, cursor or cursor-ide", tool)
+	names := strings.Join(account.ToolNames(), ", ")
+	fs.Func("tool", "only sessions of this agent: "+names+" (repeat or comma separate)", func(s string) error {
+		for _, raw := range strings.Split(s, ",") {
+			raw = strings.TrimSpace(raw)
+			if raw == "" {
+				continue
 			}
+			tool, ok := account.ParseTool(raw)
+			if !ok {
+				return fmt.Errorf("%q is not a known tool (supported: %s)", raw, names)
+			}
+			f.Tools = append(f.Tools, tool)
 		}
 		return nil
 	})

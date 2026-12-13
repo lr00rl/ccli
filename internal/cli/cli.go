@@ -205,7 +205,7 @@ var commands = map[string]func(context.Context, *app, []string) error{
 	"index": cmdIndex,
 }
 
-const usage = `ccli: Claude Code, Codex, Pi and Cursor sessions across local accounts
+const usage = `ccli: coding-agent sessions across local accounts (Claude Code, Codex, Pi, Cursor, Grok, Gemini, Kimi, OpenCode, omp, Droid, Cline, Qoder, WorkBuddy, CodeBuddy, agy, Devin, Hermes, dsh, ZCode, Step Code)
 
 Usage:
   ccli accounts                      accounts, identity, sessions, 30-day usage, live sessions
@@ -245,7 +245,7 @@ func (a *app) open() error {
 		return err
 	}
 	if len(accts) == 0 {
-		return errors.New("no agent home found (looked for ~/.claude, ~/.claude-*, ~/.codex, ~/.codex-*, ~/.pi/agent, ~/.cursor and the Cursor IDE user dir)")
+		return errors.New("no agent home found (looked for Claude, Codex, Pi, Cursor, Grok, Gemini, Kimi, OpenCode, omp, Droid, Cline, Qoder, WorkBuddy, CodeBuddy, agy, Devin, Hermes, dsh, ZCode, Step Code)")
 	}
 	a.accts = accts
 	a.logf(1, "%d accounts", len(accts))

@@ -19,6 +19,10 @@ func TestUnder(t *testing.T) {
 		{"/x/y", "/", true},
 		{"", "/", false},
 		{"/a", "", false},
+		{`L:\lr00rl\ccli`, `L:\lr00rl`, true},
+		{`l:\lr00rl\ccli\sub`, `L:\LR00RL`, true},
+		{`L:\lr00rl2\ccli`, `L:\lr00rl`, false},
+		{`C:\Users\RoobLi`, `C:\`, true},
 	} {
 		if got := query.Under(c.path, c.dir); got != c.want {
 			t.Errorf("Under(%q, %q) = %v, want %v", c.path, c.dir, got, c.want)

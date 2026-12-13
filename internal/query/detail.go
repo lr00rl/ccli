@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -526,11 +527,53 @@ func (d *DB) resume(det *SessionDetail) Resume {
 		r.Program, r.Args = "codex", []string{"resume", det.ID}
 	case account.Pi:
 		r.Program, r.Args = "pi", []string{"--session", det.ID}
+	case account.Omp:
+		r.Program, r.Args = "omp", []string{"--resume", det.ID}
 	case account.Cursor:
 		r.Program, r.Args = "agent", []string{"--resume", det.ID}
 	case account.CursorIDE:
 		r.Program = "Cursor IDE"
 		r.Reason = "this session is in the Cursor IDE; open it from the Agents window in " + det.Cwd
+		return r
+	case account.Grok:
+		r.Program, r.Args, r.ForkArg = "grok", []string{"--resume", det.ID}, "--fork-session"
+	case account.Gemini:
+		r.Program, r.Args = "gemini", []string{"--resume", det.ID}
+	case account.Kimi:
+		r.Program, r.Args = "kimi", []string{"--session", det.ID}
+	case account.OpenCode:
+		r.Program, r.Args = "opencode", []string{"-s", det.ID}
+	case account.Droid:
+		r.Program, r.Args = "droid", []string{"--resume", det.ID}
+	case account.Cline:
+		r.Program, r.Args = "cline", []string{"--id", det.ID}
+	case account.Qoder:
+		prog := "qodercli"
+		if strings.HasSuffix(acct.Name, "-cn") || strings.HasSuffix(filepath.Clean(acct.Dir), ".qoder-cn") {
+			prog = "qoderclicn"
+		}
+		r.Program, r.Args = prog, []string{"--resume", det.ID}
+	case account.CodeBuddy:
+		r.Program, r.Args = "codebuddy", []string{"--resume", det.ID}
+	case account.Agy:
+		r.Program, r.Args = "agy", []string{"--conversation", det.ID}
+	case account.Devin:
+		r.Program, r.Args = "devin", []string{"--resume", det.ID}
+	case account.Hermes:
+		r.Program, r.Args = "hermes", []string{"--resume", det.ID}
+	case account.StepCode:
+		r.Program, r.Args = "step", []string{"--session", det.ID}
+	case account.WorkBuddy:
+		r.Program = "WorkBuddy"
+		r.Reason = "WorkBuddy is a desktop app with no CLI resume command"
+		return r
+	case account.ZCode:
+		r.Program = "ZCode"
+		r.Reason = "ZCode is a desktop app with no CLI resume command"
+		return r
+	case account.Dsh:
+		r.Program = "dsh"
+		r.Reason = "DeepSeek Harness has no command to resume a session by id"
 		return r
 	default:
 		r.Program, r.Args, r.ForkArg = "claude", []string{"--resume", det.ID}, "--fork-session"
@@ -538,7 +581,11 @@ func (d *DB) resume(det *SessionDetail) Resume {
 	line := func(args ...string) string {
 		cmd := r.Program + " " + strings.Join(args, " ")
 		if r.EnvValue != "" {
-			cmd = r.Env + "=" + shellQuote(r.EnvValue) + " " + cmd
+			if runtime.GOOS == "windows" {
+				cmd = "$env:" + r.Env + "=" + psQuote(r.EnvValue) + "; " + cmd
+			} else {
+				cmd = r.Env + "=" + shellQuote(r.EnvValue) + " " + cmd
+			}
 		}
 		return cmd
 	}
@@ -546,7 +593,11 @@ func (d *DB) resume(det *SessionDetail) Resume {
 	// A Cursor transcript directory is where the log lives, not the project
 	// the session worked in. Resuming from there opens the wrong folder.
 	if det.Cwd != "" && !cursorStoreDir(det.Cwd) {
-		r.Command = "cd " + shellQuote(det.Cwd) + " && " + r.Command
+		if runtime.GOOS == "windows" {
+			r.Command = "Set-Location -LiteralPath " + psQuote(det.Cwd) + "; " + r.Command
+		} else {
+			r.Command = "cd " + shellQuote(det.Cwd) + " && " + r.Command
+		}
 	}
 	switch {
 	case r.ConfigDir == "":
@@ -578,7 +629,12 @@ func archived(det *SessionDetail, home string) bool {
 
 // cursorStoreDir is where the CLI keeps transcripts, not a project folder.
 func cursorStoreDir(p string) bool {
-	return strings.Contains(p, "/.cursor/projects/") || strings.Contains(p, "/.cursor/chats/")
+	s := strings.ReplaceAll(p, "\\", "/")
+	return strings.Contains(s, "/.cursor/projects/") || strings.Contains(s, "/.cursor/chats/")
+}
+
+func psQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
 func shellQuote(s string) string {
